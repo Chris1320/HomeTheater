@@ -1,1 +1,6 @@
+.env
 Production/**/*
+
+__pycache__/
+*.pyc
+*.pyo
