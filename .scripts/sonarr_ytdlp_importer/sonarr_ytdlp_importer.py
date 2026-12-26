@@ -16,7 +16,7 @@ Reorganize a yt-dlp TV series directory in-place using Sonarr's live naming conf
 
 Connects to Sonarr strictly via a `.env` file (`SONARR_URL` and `SONARR_API_KEY`).
 By default, `info.json` is the source of truth for episode ordering and titles while
-Sonarr supplies `/api/v3/config/naming`. Pass `--sonarr <SERIES_ID>` to match episodes
+Sonarr supplies `/api/v3/config/naming`. Pass `--sonarr <SERIES_SLUG>` to match episodes
 against Sonarr's series and episode metadata instead.
 """
 
@@ -35,6 +35,7 @@ import unicodedata
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Literal, Self, final
+from urllib.parse import urlparse
 
 import httpx
 import truststore
@@ -374,22 +375,31 @@ class SonarrNamingConfig:
 @final
 @dataclass(frozen=True)
 class SonarrSeries:
-    """Subset of Sonarr `/api/v3/series/{id}` response."""
+    """Subset of Sonarr `/api/v3/series` response."""
 
     id: int
     title: str
+    title_slug: str = ""
     year: int | None = None
     series_type: str = "standard"
 
     @classmethod
-    def from_json(cls, raw: str) -> Self:
-        obj = JsonDecoder.parse_object(raw)
+    def from_object(cls, obj: dict[str, object]) -> Self:
         return cls(
             id=JsonDecoder.get_req_int(obj, "id"),
             title=JsonDecoder.get_req_str(obj, "title"),
+            title_slug=JsonDecoder.get_str(obj, "titleSlug", ""),
             year=JsonDecoder.get_opt_int(obj, "year"),
             series_type=JsonDecoder.get_str(obj, "seriesType", "standard"),
         )
+
+    @classmethod
+    def from_json(cls, raw: str) -> Self:
+        return cls.from_object(JsonDecoder.parse_object(raw))
+
+    @classmethod
+    def list_from_json(cls, raw: str) -> list[Self]:
+        return [cls.from_object(item) for item in JsonDecoder.parse_object_list(raw)]
 
 
 @final
@@ -646,7 +656,7 @@ class CliNamespace(argparse.Namespace):
 
     target_dir: Path | None = None
     env_path: Path = Path(".env")
-    sonarr_series_id: int | None = None
+    sonarr_slug: str | None = None
     series_title: str | None = None
     series_year: int | None = None
     season_mode: Literal["single", "year"] = "single"
@@ -668,7 +678,7 @@ class CliOptions:
 
     target_dir: Path
     env_path: Path
-    sonarr_series_id: int | None
+    sonarr_slug: str | None
     series_title: str | None
     series_year: int | None
     season_mode: Literal["single", "year"]
@@ -730,14 +740,30 @@ class SonarrClient:
         except PayloadError as exc:
             raise ImporterError(f"Invalid Sonarr naming config payload: {exc}") from exc
 
-    def get_series(self, series_id: int) -> SonarrSeries:
-        raw = self._get_text(f"/api/v3/series/{series_id}")
+    @staticmethod
+    def normalize_slug(value: str) -> str:
+        raw = value.strip().rstrip("/")
+        if "://" in raw:
+            raw = urlparse(raw).path.rstrip("/")
+        match = re.search(r"(?:^|/)series/([^/]+)$", raw, re.IGNORECASE)
+        slug = match.group(1) if match else raw.strip("/")
+        if not slug or "/" in slug:
+            raise ImporterError(f"Invalid Sonarr series slug: {value!r}")
+        return slug
+
+    def get_series_by_slug(self, slug: str) -> SonarrSeries:
+        target = self.normalize_slug(slug)
+        raw = self._get_text("/api/v3/series")
         try:
-            return SonarrSeries.from_json(raw)
+            series_list = SonarrSeries.list_from_json(raw)
         except PayloadError as exc:
             raise ImporterError(
-                f"Invalid Sonarr series payload for ID {series_id}: {exc}"
+                f"Invalid Sonarr series list payload: {exc}"
             ) from exc
+        for series in series_list:
+            if series.title_slug.lower() == target.lower():
+                return series
+        raise ImporterError(f"No Sonarr series found with slug '{target}'.")
 
     def get_episodes(self, series_id: int) -> list[SonarrEpisode]:
         raw = self._get_text("/api/v3/episode", params={"seriesId": series_id})
@@ -1953,10 +1979,14 @@ class CliApplication:
         )
         _ = parser.add_argument(
             "--sonarr",
-            type=int,
+            type=str,
             default=None,
-            dest="sonarr_series_id",
-            help="Optional Sonarr series ID to use for series/episode metadata matching.",
+            dest="sonarr_slug",
+            metavar="SLUG",
+            help=(
+                "Optional Sonarr series title slug (e.g. 'dynamo-dream' or /series/<slug> URL) "
+                + "for series/episode metadata matching."
+            ),
         )
         _ = parser.add_argument(
             "--series-title",
@@ -2041,10 +2071,15 @@ class CliApplication:
         ns = parser.parse_args(argv, namespace=CliNamespace())
         if ns.target_dir is None:
             raise ImporterError("target_dir is required.")
+        sonarr_slug = (
+            SonarrClient.normalize_slug(ns.sonarr_slug)
+            if ns.sonarr_slug is not None
+            else None
+        )
         return CliOptions(
             target_dir=ns.target_dir.resolve(),
             env_path=ns.env_path,
-            sonarr_series_id=ns.sonarr_series_id,
+            sonarr_slug=sonarr_slug,
             series_title=ns.series_title,
             series_year=ns.series_year,
             season_mode=ns.season_mode,
@@ -2085,8 +2120,8 @@ class CliApplication:
             f"{series_title} ({series_year})" if series_year else series_title
         )
         mode_display = (
-            f"Sonarr series #{options.sonarr_series_id}"
-            if options.sonarr_series_id is not None
+            f"Sonarr series '{options.sonarr_slug}'"
+            if options.sonarr_slug is not None
             else f"info.json (season_mode={options.season_mode}, "
             + f"season_start={options.season_start}, episode_start={options.episode_start})"
         )
@@ -2215,9 +2250,9 @@ class CliApplication:
                 naming_config = client.get_naming_config()
                 series_data: SonarrSeries | None = None
                 sonarr_episodes: list[SonarrEpisode] | None = None
-                if options.sonarr_series_id is not None:
-                    series_data = client.get_series(options.sonarr_series_id)
-                    sonarr_episodes = client.get_episodes(options.sonarr_series_id)
+                if options.sonarr_slug is not None:
+                    series_data = client.get_series_by_slug(options.sonarr_slug)
+                    sonarr_episodes = client.get_episodes(series_data.id)
 
             scanner = MediaScanner(options.target_dir)
             bundles, standalone_files = scanner.scan()
