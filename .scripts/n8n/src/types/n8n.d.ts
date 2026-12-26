@@ -49,3 +49,8 @@ declare const $execution: {
   customData: Record<string, any>;
 };
 declare const DateTime: n8n.DateTimeStatic;
+
+declare const Buffer: {
+  from(value: string, encoding?: string): Uint8Array & { toString(encoding?: string): string };
+  from(value: ArrayBufferLike | Uint8Array | ArrayLike<number>): Uint8Array & { toString(encoding?: string): string };
+};

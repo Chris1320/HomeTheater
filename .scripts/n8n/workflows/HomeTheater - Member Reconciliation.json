@@ -1,0 +1,3787 @@
+{
+  "id": "Hd9G995bl5Ml3Buo",
+  "name": "HomeTheater - Member Reconciliation",
+  "description": "Every-15-minute reconciliation workflow syncing HomeTheater - Member Links with Discord membership/Watcher role and Jellyfin user state/sessions.",
+  "active": true,
+  "activeVersionId": "df502f40-4131-45d6-999d-9209a98839b0",
+  "createdAt": "2026-12-25T20:32:16.512Z",
+  "updatedAt": "2026-12-26T06:29:08.509Z",
+  "isArchived": false,
+  "versionId": "df502f40-4131-45d6-999d-9209a98839b0",
+  "versionCounter": 9,
+  "sourceWorkflowId": null,
+  "triggerCount": 1,
+  "nodes": [
+    {
+      "id": "d62a1e8e-0846-4e88-87da-6f6ccdbe3e9f",
+      "name": "Every 15 Minutes",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.4,
+      "position": [
+        0,
+        960
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 15
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "a4e57c2c-0c5b-42bc-aaee-bb212b540638",
+      "name": "Configuration",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.5,
+      "position": [
+        304,
+        1168
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "cfg-guild",
+              "name": "discordGuildId",
+              "type": "string",
+              "value": "916943004810498068"
+            },
+            {
+              "id": "cfg-watcher",
+              "name": "watcherRoleId",
+              "type": "string",
+              "value": "916946624603885569"
+            },
+            {
+              "id": "cfg-logs",
+              "name": "logsChannelId",
+              "type": "string",
+              "value": "1586040209697411312"
+            },
+            {
+              "id": "cfg-jf-url",
+              "name": "jellyfinUrl",
+              "type": "string",
+              "value": "https://watch.cheeseless.party"
+            },
+            {
+              "id": "cfg-seerr-url",
+              "name": "seerrUrl",
+              "type": "string",
+              "value": "https://request.cheeseless.party"
+            }
+          ]
+        },
+        "options": {
+          "dotNotation": false
+        }
+      }
+    },
+    {
+      "id": "373536eb-9d2f-43ad-b8b5-995be6e95aee",
+      "name": "Manual Reconciliation",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        1152
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "aa0f297b-a604-4869-8d81-3523f5b71e0e",
+      "name": "Fetch All Member Links",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "executeOnce": true,
+      "alwaysOutputData": true,
+      "position": [
+        752,
+        1168
+      ],
+      "parameters": {
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "zkpFil6PrSJ1GDaw",
+          "cachedResultName": "HomeTheater - Member Links"
+        },
+        "returnAll": true
+      }
+    },
+    {
+      "id": "035c7d4a-5183-4c69-b368-835cc246b30d",
+      "name": "Fetch Jellyfin Users",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "executeOnce": true,
+      "position": [
+        976,
+        1168
+      ],
+      "parameters": {
+        "url": "={{ $(\"Configuration\").first().json.jellyfinUrl.replace(/\\/+$/, \"\") }}/Users",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true,
+              "responseFormat": "json"
+            }
+          }
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "slUlO8HrzUC6lWYV",
+          "name": "[Personal] Thirio Jellyfin Header Auth"
+        }
+      }
+    },
+    {
+      "id": "8be62b78-9a6b-42fa-983b-dca0a937e266",
+      "name": "Fetch Jellyfin Sessions",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "executeOnce": true,
+      "position": [
+        1200,
+        1168
+      ],
+      "parameters": {
+        "url": "={{ $(\"Configuration\").first().json.jellyfinUrl.replace(/\\/+$/, \"\") }}/Sessions",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true,
+              "responseFormat": "json"
+            }
+          }
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "slUlO8HrzUC6lWYV",
+          "name": "[Personal] Thirio Jellyfin Header Auth"
+        }
+      }
+    },
+    {
+      "id": "7722ab23-06a2-4d0c-975e-ee7edb03fc23",
+      "name": "Fetch Discord Guild Members",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "executeOnce": true,
+      "position": [
+        1424,
+        1168
+      ],
+      "parameters": {
+        "url": "=https://discord.com/api/v10/guilds/{{ $(\"Configuration\").first().json.discordGuildId }}/members?limit=1000",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "discordBotApi",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true,
+              "responseFormat": "json"
+            }
+          }
+        }
+      },
+      "credentials": {
+        "discordBotApi": {
+          "id": "iM3mTaBTE7ulCF38",
+          "name": "[Personal] HomeTheater"
+        }
+      }
+    },
+    {
+      "id": "fa643fea-a9ae-409f-8e92-2a8346270766",
+      "name": "Compute Reconciliation Actions",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2320,
+        1168
+      ],
+      "parameters": {
+        "jsCode": "/**\n * @param {any} id\n * @returns {string}\n */\nfunction normalizeJfId(id) {\n  return String(id || '').trim().toLowerCase().replace(/-/g, '');\n}\n\nfunction main() {\n  const cfg = $('Configuration').first()?.json ?? {};\n  const watcherRoleId = String(cfg.watcherRoleId || '').trim();\n  const linkItems = $('Fetch All Member Links').all();\n  const rows = linkItems\n    .map((item) => item?.json)\n    .filter((r) => r && String(r.discord_user_id || '').trim());\n\n  if (rows.length === 0) {\n    return [];\n  }\n\n  const jfResp = $('Fetch Jellyfin Users').first()?.json ?? {};\n  const jfStatus = Number(jfResp.statusCode || 0);\n  const jfBody = jfResp.body !== undefined ? jfResp.body : jfResp;\n  if (jfStatus !== 200 || !Array.isArray(jfBody)) {\n    throw new Error(\n      'Aborting reconciliation: Jellyfin /Users returned HTTP ' +\n        jfStatus +\n        ' or non-array body.'\n    );\n  }\n\n  const dcResp = $('Fetch Discord Guild Members').first()?.json ?? {};\n  const dcStatus = Number(dcResp.statusCode || 0);\n  const dcBody = dcResp.body !== undefined ? dcResp.body : dcResp;\n  if (dcStatus !== 200 || !Array.isArray(dcBody) || dcBody.length === 0) {\n    throw new Error(\n      'Aborting reconciliation: Discord guild members returned HTTP ' +\n        dcStatus +\n        ' (empty or non-array). Ensure Server Members Intent is enabled in Discord Developer Portal > Bot.'\n    );\n  }\n\n  const sessResp = $('Fetch Jellyfin Sessions').first()?.json ?? {};\n  const sessStatus = Number(sessResp.statusCode || 0);\n  const sessBody = sessResp.body !== undefined ? sessResp.body : sessResp;\n  /** @type {Array<Record<string, any>>} */\n  const allSessions = sessStatus === 200 && Array.isArray(sessBody) ? sessBody : [];\n\n  /** @type {Map<string, Record<string, any>>} */\n  const seerrMap = new Map();\n  try {\n    const seerrResp = $('Fetch Seerr Users').first()?.json ?? {};\n    const seerrStatus = Number(seerrResp.statusCode || 0);\n    const seerrBody = seerrResp.body !== undefined ? seerrResp.body : seerrResp;\n    /** @type {Array<Record<string, any>>} */\n    const seerrList = Array.isArray(seerrBody?.results)\n      ? seerrBody.results\n      : Array.isArray(seerrBody)\n        ? seerrBody\n        : [];\n    if (seerrStatus === 200) {\n      for (const su of seerrList) {\n        const key = normalizeJfId(su?.jellyfinUserId);\n        if (key && su && su.id !== undefined) {\n          seerrMap.set(key, su);\n        }\n      }\n    }\n  } catch {}\n\n  let seerrDefaultPermissions = 0;\n  try {\n    const settingsResp = $('Fetch Seerr Main Settings').first()?.json ?? {};\n    const settingsStatus = Number(settingsResp.statusCode || 0);\n    const settingsBody = settingsResp.body !== undefined ? settingsResp.body : settingsResp;\n    const rawDef = Number(settingsBody?.defaultPermissions || 0);\n    if (settingsStatus === 200 && Number.isFinite(rawDef) && rawDef > 0) {\n      seerrDefaultPermissions = rawDef;\n    }\n  } catch {}\n\n  /** @type {Map<string, Record<string, any>>} */\n  const jfMap = new Map();\n  for (const u of jfBody) {\n    if (u && u.Id) {\n      jfMap.set(String(u.Id).toLowerCase(), u);\n    }\n  }\n\n  /** @type {Map<string, Record<string, any>>} */\n  const dcMap = new Map();\n  for (const m of dcBody) {\n    const u = m?.user;\n    if (u && u.id) {\n      dcMap.set(String(u.id), m);\n    }\n  }\n\n  /** @type {Map<string, Array<{ sessionId: string, deviceId: string, isPlaying: boolean }>>} */\n  const sessByUser = new Map();\n  for (const s of allSessions) {\n    const uid = String(s?.UserId || '').toLowerCase();\n    if (!uid) continue;\n    const list = sessByUser.get(uid) || [];\n    list.push({\n      sessionId: String(s?.Id || ''),\n      deviceId: String(s?.DeviceId || ''),\n      isPlaying: Boolean(s?.NowPlayingItem),\n    });\n    sessByUser.set(uid, list);\n  }\n\n  const syncedAt = new Date().toISOString();\n  /** @type {Array<{ json: Record<string, any> }>} */\n  const actions = [];\n\n  for (const row of rows) {\n    const discordUserId = String(row.discord_user_id || '').trim();\n    const oldDcUsername = String(row.discord_username || '');\n    const oldDcDisplay = String(row.discord_display_name || '');\n    const jellyfinUserId = String(row.jellyfin_user_id || '').trim();\n    const oldJfUsername = String(row.jellyfin_username || '');\n    const linkStatus = String(row.status || 'active').toLowerCase();\n    const rowProtected = Boolean(row.protected);\n\n    const dcMember = dcMap.get(discordUserId) || null;\n    const dcInGuild = Boolean(dcMember);\n    const dcRoles = dcMember && Array.isArray(dcMember.roles)\n      ? dcMember.roles.map(String)\n      : [];\n    const hasWatcher = dcInGuild && dcRoles.includes(watcherRoleId);\n    const nextDcUsername = dcMember?.user?.username\n      ? String(dcMember.user.username).trim().toLowerCase()\n      : oldDcUsername;\n    const nextDcDisplay = dcMember\n      ? String(dcMember.nick || dcMember.user?.global_name || nextDcUsername).trim()\n      : oldDcDisplay;\n\n    const jfKey = jellyfinUserId.toLowerCase();\n    const jfNorm = normalizeJfId(jellyfinUserId);\n    const jfUser = jfMap.get(jfKey) || null;\n    const jfExists = Boolean(jfUser);\n    const jfPolicy = jfUser?.Policy && typeof jfUser.Policy === 'object' ? jfUser.Policy : {};\n    const jfIsAdmin = Boolean(jfPolicy.IsAdministrator);\n    const jfDisabled = Boolean(jfPolicy.IsDisabled);\n    const nextJfUsername = jfUser?.Name ? String(jfUser.Name).trim() : oldJfUsername;\n\n    const seerrUser = jfNorm ? seerrMap.get(jfNorm) || null : null;\n    const seerrUserId =\n      seerrUser && Number.isFinite(Number(seerrUser.id)) ? Number(seerrUser.id) : null;\n    const seerrPermissions = seerrUser ? Number(seerrUser.permissions || 0) : 0;\n    const seerrIsAdmin = Boolean(\n      seerrUser && (Number(seerrUser.id) === 1 || (seerrPermissions & 2) !== 0)\n    );\n    const shouldRevokeSeerr = Boolean(seerrUserId && !seerrIsAdmin && seerrPermissions !== 0);\n    const shouldRestoreSeerr = Boolean(\n      seerrUserId && !seerrIsAdmin && seerrPermissions === 0 && seerrDefaultPermissions > 0\n    );\n\n    const isProtected = rowProtected || jfIsAdmin;\n    const nameChanged =\n      nextDcUsername !== oldDcUsername ||\n      nextDcDisplay !== oldDcDisplay ||\n      nextJfUsername !== oldJfUsername ||\n      (jfIsAdmin && !rowProtected);\n\n    if (isProtected) {\n      if (nameChanged) {\n        actions.push({\n          json: {\n            action: 'sync_status',\n            discordUserId,\n            discordUsername: nextDcUsername,\n            discordDisplayName: nextDcDisplay,\n            jellyfinUserId,\n            jellyfinUsername: nextJfUsername,\n            status: linkStatus,\n            isProtected: true,\n            shouldRemoveWatcher: false,\n            logRestore: false,\n            reason: 'Cached profile refreshed (protected/admin account).',\n            disabledPolicy: null,\n            sessions: [],\n            seerrUserId,\n            shouldRevokeSeerr: false,\n            shouldRestoreSeerr: false,\n            seerrDefaultPermissions,\n            syncedAt,\n          },\n        });\n      }\n      continue;\n    }\n\n    if (!jfExists) {\n      actions.push({\n        json: {\n          action: 'jellyfin_deleted',\n          discordUserId,\n          discordUsername: nextDcUsername,\n          discordDisplayName: nextDcDisplay,\n          jellyfinUserId,\n          jellyfinUsername: nextJfUsername,\n          status: 'unlinked',\n          isProtected: false,\n          shouldRemoveWatcher: hasWatcher,\n          logRestore: false,\n          reason: 'Jellyfin account no longer exists on the server.',\n          disabledPolicy: null,\n          sessions: [],\n          seerrUserId,\n          shouldRevokeSeerr,\n          shouldRestoreSeerr: false,\n          seerrDefaultPermissions,\n          syncedAt,\n        },\n      });\n      continue;\n    }\n\n    if (!dcInGuild || !hasWatcher) {\n      if (jfDisabled && linkStatus === 'disabled' && !shouldRevokeSeerr) {\n        continue;\n      }\n      const reason = !dcInGuild\n        ? 'Discord user is no longer in Thirio Home Theater.'\n        : 'Discord user no longer has the Watcher role.';\n      actions.push({\n        json: {\n          action: 'disable_jellyfin',\n          discordUserId,\n          discordUsername: nextDcUsername,\n          discordDisplayName: nextDcDisplay,\n          jellyfinUserId,\n          jellyfinUsername: nextJfUsername,\n          status: 'disabled',\n          isProtected: false,\n          shouldRemoveWatcher: false,\n          logRestore: false,\n          reason,\n          disabledPolicy: { ...jfPolicy, IsDisabled: true },\n          sessions: sessByUser.get(jfKey) || [],\n          seerrUserId,\n          shouldRevokeSeerr,\n          shouldRestoreSeerr: false,\n          seerrDefaultPermissions,\n          syncedAt,\n        },\n      });\n      continue;\n    }\n\n    if (jfDisabled) {\n      actions.push({\n        json: {\n          action: 'remove_watcher',\n          discordUserId,\n          discordUsername: nextDcUsername,\n          discordDisplayName: nextDcDisplay,\n          jellyfinUserId,\n          jellyfinUsername: nextJfUsername,\n          status: 'disabled',\n          isProtected: false,\n          shouldRemoveWatcher: true,\n          logRestore: false,\n          reason: 'Linked Jellyfin account is disabled.',\n          disabledPolicy: null,\n          sessions: [],\n          seerrUserId,\n          shouldRevokeSeerr,\n          shouldRestoreSeerr: false,\n          seerrDefaultPermissions,\n          syncedAt,\n        },\n      });\n      continue;\n    }\n\n    if (linkStatus !== 'active') {\n      actions.push({\n        json: {\n          action: 'sync_status',\n          discordUserId,\n          discordUsername: nextDcUsername,\n          discordDisplayName: nextDcDisplay,\n          jellyfinUserId,\n          jellyfinUsername: nextJfUsername,\n          status: 'active',\n          isProtected: false,\n          shouldRemoveWatcher: false,\n          logRestore: true,\n          reason: 'Both Discord Watcher role and Jellyfin account are active again.',\n          disabledPolicy: null,\n          sessions: [],\n          seerrUserId,\n          shouldRevokeSeerr: false,\n          shouldRestoreSeerr,\n          seerrDefaultPermissions,\n          syncedAt,\n        },\n      });\n      continue;\n    }\n\n    if (nameChanged) {\n      actions.push({\n        json: {\n          action: 'sync_status',\n          discordUserId,\n          discordUsername: nextDcUsername,\n          discordDisplayName: nextDcDisplay,\n          jellyfinUserId,\n          jellyfinUsername: nextJfUsername,\n          status: 'active',\n          isProtected: false,\n          shouldRemoveWatcher: false,\n          logRestore: false,\n          reason: 'Cached profile refreshed.',\n          disabledPolicy: null,\n          sessions: [],\n          seerrUserId,\n          shouldRevokeSeerr: false,\n          shouldRestoreSeerr: false,\n          seerrDefaultPermissions,\n          syncedAt,\n        },\n      });\n    }\n  }\n\n  return actions;\n}\n\n// @ts-ignore Top-level return in n8n execution scope\nreturn main();"
+      }
+    },
+    {
+      "id": "83effbcc-e803-418a-8ed8-176306cbde8c",
+      "name": "Route Reconciliation Action",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.5,
+      "position": [
+        2544,
+        1136
+      ],
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 1
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.action }}",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "rightValue": "disable_jellyfin"
+                  }
+                ],
+                "combinator": "and"
+              }
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 1
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.action }}",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "rightValue": "remove_watcher"
+                  }
+                ],
+                "combinator": "and"
+              }
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 1
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.action }}",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "rightValue": "jellyfin_deleted"
+                  }
+                ],
+                "combinator": "and"
+              }
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 1
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.action }}",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "rightValue": "sync_status"
+                  }
+                ],
+                "combinator": "and"
+              }
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "600eb72b-471c-499c-93a9-be1b55ebf77b",
+      "name": "Disable Jellyfin User",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "onError": "continueRegularOutput",
+      "position": [
+        2992,
+        48
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $(\"Configuration\").first().json.jellyfinUrl.replace(/\\/+$/, \"\") }}/Users/{{ $json.jellyfinUserId }}/Policy",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.disabledPolicy) }}",
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "slUlO8HrzUC6lWYV",
+          "name": "[Personal] Thirio Jellyfin Header Auth"
+        }
+      }
+    },
+    {
+      "id": "1e4d792a-c6f3-4d7e-8223-92d54ff7a799",
+      "name": "Expand Active Sessions",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "executeOnce": true,
+      "position": [
+        3216,
+        -144
+      ],
+      "parameters": {
+        "jsCode": "function main() {\n  const items = $('Route Reconciliation Action').all(0);\n  /** @type {Array<{ json: { sessionId: string, deviceId: string, isPlaying: boolean } }>} */\n  const out = [];\n  for (const item of items) {\n    const sessions = Array.isArray(item?.json?.sessions) ? item.json.sessions : [];\n    for (const s of sessions) {\n      const sessionId = String(s?.sessionId || '').trim();\n      const deviceId = String(s?.deviceId || '').trim();\n      if (!sessionId && !deviceId) continue;\n      out.push({\n        json: {\n          sessionId,\n          deviceId,\n          isPlaying: Boolean(s?.isPlaying),\n        },\n      });\n    }\n  }\n  return out;\n}\n\n// @ts-ignore Top-level return in n8n execution scope\nreturn main();"
+      }
+    },
+    {
+      "id": "1586a0b1-89e0-4b1f-ae36-6208d6066024",
+      "name": "Stop Playback Session",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "onError": "continueRegularOutput",
+      "position": [
+        3440,
+        -144
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $(\"Configuration\").first().json.jellyfinUrl.replace(/\\/+$/, \"\") }}/Sessions/{{ $json.sessionId }}/Playing/Stop",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "slUlO8HrzUC6lWYV",
+          "name": "[Personal] Thirio Jellyfin Header Auth"
+        }
+      }
+    },
+    {
+      "id": "0f93ed66-949a-4584-9481-4db735980142",
+      "name": "Revoke Jellyfin Device",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "onError": "continueRegularOutput",
+      "position": [
+        3664,
+        -144
+      ],
+      "parameters": {
+        "method": "DELETE",
+        "url": "={{ $(\"Configuration\").first().json.jellyfinUrl.replace(/\\/+$/, \"\") }}/Devices?id={{ encodeURIComponent($(\"Expand Active Sessions\").item.json.deviceId) }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "slUlO8HrzUC6lWYV",
+          "name": "[Personal] Thirio Jellyfin Header Auth"
+        }
+      }
+    },
+    {
+      "id": "4d8a7636-eb89-4a40-8400-2c6c49db8f85",
+      "name": "Remove Watcher Role (Disabled)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "onError": "continueRegularOutput",
+      "position": [
+        3104,
+        1392
+      ],
+      "parameters": {
+        "method": "DELETE",
+        "url": "=https://discord.com/api/v10/guilds/{{ $(\"Configuration\").first().json.discordGuildId }}/members/{{ $json.discordUserId }}/roles/{{ $(\"Configuration\").first().json.watcherRoleId }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "discordBotApi",
+        "options": {}
+      },
+      "credentials": {
+        "discordBotApi": {
+          "id": "iM3mTaBTE7ulCF38",
+          "name": "[Personal] HomeTheater"
+        }
+      }
+    },
+    {
+      "id": "5b9fdac4-8971-4d9a-aae0-ae47b1183bc3",
+      "name": "Mark Link Disabled (JF)",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        3328,
+        1296
+      ],
+      "parameters": {
+        "operation": "update",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "zkpFil6PrSJ1GDaw",
+          "cachedResultName": "HomeTheater - Member Links"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "discord_user_id",
+              "keyValue": "={{ $(\"Route Reconciliation Action\").item.json.discordUserId }}"
+            }
+          ]
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "status": "disabled",
+            "discord_username": "={{ $(\"Route Reconciliation Action\").item.json.discordUsername }}",
+            "discord_display_name": "={{ $(\"Route Reconciliation Action\").item.json.discordDisplayName }}",
+            "jellyfin_username": "={{ $(\"Route Reconciliation Action\").item.json.jellyfinUsername }}",
+            "last_synced_at": "={{ $(\"Route Reconciliation Action\").item.json.syncedAt }}"
+          },
+          "schema": [
+            {
+              "id": "status",
+              "displayName": "status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": false
+            },
+            {
+              "id": "discord_username",
+              "displayName": "discord_username",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": false
+            },
+            {
+              "id": "discord_display_name",
+              "displayName": "discord_display_name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": false
+            },
+            {
+              "id": "jellyfin_username",
+              "displayName": "jellyfin_username",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": false
+            },
+            {
+              "id": "last_synced_at",
+              "displayName": "last_synced_at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": false
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "00849038-30a6-4e87-95d2-7c49af8535e5",
+      "name": "Log Watcher Removed in #logs",
+      "webhookId": "80dbe752-9d14-40e8-a145-a85b5302d159",
+      "type": "n8n-nodes-base.discord",
+      "typeVersion": 2,
+      "onError": "continueRegularOutput",
+      "position": [
+        3552,
+        1296
+      ],
+      "parameters": {
+        "resource": "message",
+        "guildId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $(\"Configuration\").first().json.discordGuildId }}"
+        },
+        "channelId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $(\"Configuration\").first().json.logsChannelId }}"
+        },
+        "options": {},
+        "embeds": {
+          "values": [
+            {
+              "description": "=**Discord:** <@{{ $(\"Route Reconciliation Action\").item.json.discordUserId }}> (`@{{ $(\"Route Reconciliation Action\").item.json.discordUsername }}`)\n**Jellyfin:** `{{ $(\"Route Reconciliation Action\").item.json.jellyfinUsername }}` (`{{ $(\"Route Reconciliation Action\").item.json.jellyfinUserId }}`)\n**Reason:** {{ $(\"Route Reconciliation Action\").item.json.reason }}\n**Action:** Removed Watcher role and marked link disabled.{{ $(\"Route Reconciliation Action\").item.json.shouldRevokeSeerr ? \"\\n**Seerr:** Permissions stripped to `0`.\" : \"\" }}",
+              "color": "#F59E0B",
+              "title": "Watcher Role Removed"
+            }
+          ]
+        }
+      },
+      "credentials": {
+        "discordBotApi": {
+          "id": "iM3mTaBTE7ulCF38",
+          "name": "[Personal] HomeTheater"
+        }
+      }
+    },
+    {
+      "id": "54347ff9-7ac6-46dc-ba36-80b059e4a0a9",
+      "name": "Has Watcher to Remove?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.4,
+      "position": [
+        2880,
+        2000
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 1
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.shouldRemoveWatcher }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              },
+              "rightValue": true
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "ad98d4c6-a2fe-4672-82c3-d46dff164d06",
+      "name": "Remove Watcher Role (Deleted)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "onError": "continueRegularOutput",
+      "position": [
+        3104,
+        1920
+      ],
+      "parameters": {
+        "method": "DELETE",
+        "url": "=https://discord.com/api/v10/guilds/{{ $(\"Configuration\").first().json.discordGuildId }}/members/{{ $json.discordUserId }}/roles/{{ $(\"Configuration\").first().json.watcherRoleId }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "discordBotApi",
+        "options": {}
+      },
+      "credentials": {
+        "discordBotApi": {
+          "id": "iM3mTaBTE7ulCF38",
+          "name": "[Personal] HomeTheater"
+        }
+      }
+    },
+    {
+      "id": "07492980-ba58-473e-951f-892ccb45536e",
+      "name": "Delete Deleted-JF Link",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "alwaysOutputData": true,
+      "position": [
+        3328,
+        2000
+      ],
+      "parameters": {
+        "operation": "deleteRows",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "zkpFil6PrSJ1GDaw",
+          "cachedResultName": "HomeTheater - Member Links"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "discord_user_id",
+              "keyValue": "={{ $(\"Has Watcher to Remove?\").item.json.discordUserId }}"
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "887085d1-a398-47a9-be3c-d8095b0a4a59",
+      "name": "Log Deleted Link in #logs",
+      "webhookId": "3e36e3ab-d160-4e2c-929b-0255525c2cd1",
+      "type": "n8n-nodes-base.discord",
+      "typeVersion": 2,
+      "onError": "continueRegularOutput",
+      "position": [
+        3552,
+        1904
+      ],
+      "parameters": {
+        "resource": "message",
+        "guildId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $(\"Configuration\").first().json.discordGuildId }}"
+        },
+        "channelId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $(\"Configuration\").first().json.logsChannelId }}"
+        },
+        "options": {},
+        "embeds": {
+          "values": [
+            {
+              "description": "=**Discord:** <@{{ $(\"Has Watcher to Remove?\").item.json.discordUserId }}> (`@{{ $(\"Has Watcher to Remove?\").item.json.discordUsername }}`)\n**Jellyfin:** `{{ $(\"Has Watcher to Remove?\").item.json.jellyfinUsername }}` (`{{ $(\"Has Watcher to Remove?\").item.json.jellyfinUserId }}`)\n**Reason:** {{ $(\"Has Watcher to Remove?\").item.json.reason }}\n**Action:** Removed link row and cleared Watcher role if present.{{ $(\"Has Watcher to Remove?\").item.json.shouldRevokeSeerr ? \"\\n**Seerr:** Permissions stripped to `0`.\" : \"\" }}",
+              "color": "#F59E0B",
+              "title": "Member Unlinked (Jellyfin Deleted)"
+            }
+          ]
+        }
+      },
+      "credentials": {
+        "discordBotApi": {
+          "id": "iM3mTaBTE7ulCF38",
+          "name": "[Personal] HomeTheater"
+        }
+      }
+    },
+    {
+      "id": "b63355ec-705a-4fd9-ad56-da01157e3f60",
+      "name": "Update Link Row",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        2992,
+        784
+      ],
+      "parameters": {
+        "operation": "update",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "zkpFil6PrSJ1GDaw",
+          "cachedResultName": "HomeTheater - Member Links"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "discord_user_id",
+              "keyValue": "={{ $json.discordUserId }}"
+            }
+          ]
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "status": "={{ $json.status }}",
+            "discord_username": "={{ $json.discordUsername }}",
+            "discord_display_name": "={{ $json.discordDisplayName }}",
+            "jellyfin_username": "={{ $json.jellyfinUsername }}",
+            "protected": "={{ $json.isProtected }}",
+            "last_synced_at": "={{ $json.syncedAt }}"
+          },
+          "schema": [
+            {
+              "id": "status",
+              "displayName": "status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": false
+            },
+            {
+              "id": "discord_username",
+              "displayName": "discord_username",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": false
+            },
+            {
+              "id": "discord_display_name",
+              "displayName": "discord_display_name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": false
+            },
+            {
+              "id": "jellyfin_username",
+              "displayName": "jellyfin_username",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": false
+            },
+            {
+              "id": "protected",
+              "displayName": "protected",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "boolean",
+              "canBeUsedToMatch": false
+            },
+            {
+              "id": "last_synced_at",
+              "displayName": "last_synced_at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": false
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "ab274c11-90c3-42ec-910c-3f694e699bfc",
+      "name": "Should Log Restore?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.4,
+      "position": [
+        3216,
+        784
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 1
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $(\"Route Reconciliation Action\").item.json.logRestore }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              },
+              "rightValue": true
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "09caa48a-dd3f-4a6d-bf54-a741fc6599c0",
+      "name": "Log Link Restored in #logs",
+      "webhookId": "1e8d6960-b173-4b54-8b39-81202f04fee2",
+      "type": "n8n-nodes-base.discord",
+      "typeVersion": 2,
+      "onError": "continueRegularOutput",
+      "position": [
+        3440,
+        688
+      ],
+      "parameters": {
+        "resource": "message",
+        "guildId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $(\"Configuration\").first().json.discordGuildId }}"
+        },
+        "channelId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $(\"Configuration\").first().json.logsChannelId }}"
+        },
+        "options": {},
+        "embeds": {
+          "values": [
+            {
+              "description": "=**Discord:** <@{{ $(\"Route Reconciliation Action\").item.json.discordUserId }}> (`@{{ $(\"Route Reconciliation Action\").item.json.discordUsername }}`)\n**Jellyfin:** `{{ $(\"Route Reconciliation Action\").item.json.jellyfinUsername }}` (`{{ $(\"Route Reconciliation Action\").item.json.jellyfinUserId }}`)\n**Reason:** {{ $(\"Route Reconciliation Action\").item.json.reason }}{{ $(\"Route Reconciliation Action\").item.json.shouldRestoreSeerr ? \"\\n**Seerr:** Restored default permissions.\" : \"\" }}",
+              "color": "#10B981",
+              "title": "Member Link Restored"
+            }
+          ]
+        }
+      },
+      "credentials": {
+        "discordBotApi": {
+          "id": "iM3mTaBTE7ulCF38",
+          "name": "[Personal] HomeTheater"
+        }
+      }
+    },
+    {
+      "id": "89d00e37-1859-4492-8377-c66385c2ab20",
+      "name": "Mark Link Disabled (DC)",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        3216,
+        48
+      ],
+      "parameters": {
+        "operation": "update",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "zkpFil6PrSJ1GDaw",
+          "cachedResultName": "HomeTheater - Member Links"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "discord_user_id",
+              "keyValue": "={{ $(\"Route Reconciliation Action\").item.json.discordUserId }}"
+            }
+          ]
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "status": "disabled",
+            "discord_username": "={{ $(\"Route Reconciliation Action\").item.json.discordUsername }}",
+            "discord_display_name": "={{ $(\"Route Reconciliation Action\").item.json.discordDisplayName }}",
+            "jellyfin_username": "={{ $(\"Route Reconciliation Action\").item.json.jellyfinUsername }}",
+            "last_synced_at": "={{ $(\"Route Reconciliation Action\").item.json.syncedAt }}"
+          },
+          "schema": [
+            {
+              "id": "status",
+              "displayName": "status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": false
+            },
+            {
+              "id": "discord_username",
+              "displayName": "discord_username",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": false
+            },
+            {
+              "id": "discord_display_name",
+              "displayName": "discord_display_name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": false
+            },
+            {
+              "id": "jellyfin_username",
+              "displayName": "jellyfin_username",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": false
+            },
+            {
+              "id": "last_synced_at",
+              "displayName": "last_synced_at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": false
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "36488c09-3108-46fa-8c2f-ec6792584f88",
+      "name": "Log Jellyfin Disabled in #logs",
+      "webhookId": "5e205240-5442-4b17-9db1-6a1d339b8d35",
+      "type": "n8n-nodes-base.discord",
+      "typeVersion": 2,
+      "onError": "continueRegularOutput",
+      "position": [
+        3440,
+        48
+      ],
+      "parameters": {
+        "resource": "message",
+        "guildId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $(\"Configuration\").first().json.discordGuildId }}"
+        },
+        "channelId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $(\"Configuration\").first().json.logsChannelId }}"
+        },
+        "options": {},
+        "embeds": {
+          "values": [
+            {
+              "description": "=**Discord:** <@{{ $(\"Route Reconciliation Action\").item.json.discordUserId }}> (`@{{ $(\"Route Reconciliation Action\").item.json.discordUsername }}`)\n**Jellyfin:** `{{ $(\"Route Reconciliation Action\").item.json.jellyfinUsername }}` (`{{ $(\"Route Reconciliation Action\").item.json.jellyfinUserId }}`)\n**Reason:** {{ $(\"Route Reconciliation Action\").item.json.reason }}\n**Action:** Account disabled and active sessions stopped/revoked.{{ $(\"Route Reconciliation Action\").item.json.shouldRevokeSeerr ? \"\\n**Seerr:** Permissions stripped to `0`.\" : \"\" }}",
+              "color": "#E74C3C",
+              "title": "Jellyfin Account Disabled"
+            }
+          ]
+        }
+      },
+      "credentials": {
+        "discordBotApi": {
+          "id": "iM3mTaBTE7ulCF38",
+          "name": "[Personal] HomeTheater"
+        }
+      }
+    },
+    {
+      "id": "5afa2b16-7a66-4d8d-8b6f-5f8231a747e9",
+      "name": "Sticky Note 4a8100ee",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        288,
+        912
+      ],
+      "parameters": {
+        "content": "## HomeTheater - Member Reconciliation\n\nRuns every 15 minutes (and manually). Compares `HomeTheater - Member Links` (`zkpFil6PrSJ1GDaw`) against Discord, Jellyfin, and (best-effort) Seerr.\n\n- Requires **Server Members Intent** in Discord Developer Portal > Bot.\n- Optional Seerr sync uses `seerr_api_key` in `[Personal] HomeTheater Secrets` and no-ops cleanly if unset or unreachable.\n- Skips `protected: true`, Jellyfin admins, and Seerr admins (`id === 1` or `permissions & 2`).\n- Aborts and triggers `HomeTheater - Error Notifier` (`#server-updates`) if Jellyfin `/Users` or Discord guild members fail.",
+        "height": 224,
+        "width": 1120,
+        "color": 4
+      }
+    },
+    {
+      "id": "c31cd596-0332-4081-9b48-c3e7aa3f91af",
+      "name": "Secrets (Global Constants)",
+      "type": "n8n-nodes-globals.globalConstants",
+      "typeVersion": 1,
+      "executeOnce": true,
+      "position": [
+        528,
+        1168
+      ],
+      "parameters": {},
+      "credentials": {
+        "globalConstantsApi": {
+          "id": "QOV70o33lYjgvjiO",
+          "name": "[Personal] HomeTheater Secrets"
+        }
+      }
+    },
+    {
+      "id": "fc19a714-a697-46a0-88df-c36675748476",
+      "name": "Has Seerr Config?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.4,
+      "executeOnce": true,
+      "position": [
+        1648,
+        1168
+      ],
+      "parameters": {
+        "conditions": {
+          "combinator": "and",
+          "conditions": [
+            {
+              "leftValue": "={{ Boolean(($(\"Configuration\").first().json.seerrUrl || \"\").trim() && ($(\"Secrets (Global Constants)\").first().json.constants?.seerr_api_key || $(\"Secrets (Global Constants)\").first().json.seerr_api_key || \"\").trim()) }}",
+              "operator": {
+                "operation": "true",
+                "singleValue": true,
+                "type": "boolean"
+              },
+              "rightValue": true
+            }
+          ],
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 1
+          }
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "09ec52bc-9d21-4887-a372-c72af0d1f2a6",
+      "name": "Fetch Seerr Users",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "executeOnce": true,
+      "onError": "continueRegularOutput",
+      "position": [
+        1872,
+        1088
+      ],
+      "parameters": {
+        "url": "={{ $(\"Configuration\").first().json.seerrUrl.replace(/\\/+$/, \"\") }}/api/v1/user?take=500&skip=0",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-Api-Key",
+              "value": "={{ ($(\"Secrets (Global Constants)\").first().json.constants?.seerr_api_key || $(\"Secrets (Global Constants)\").first().json.seerr_api_key || \"\").trim() }}"
+            }
+          ]
+        },
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true,
+              "responseFormat": "json"
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "ec58bc51-83d7-4427-a51b-e34ccfafe1d7",
+      "name": "Fetch Seerr Main Settings",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "executeOnce": true,
+      "onError": "continueRegularOutput",
+      "position": [
+        2096,
+        1088
+      ],
+      "parameters": {
+        "url": "={{ $(\"Configuration\").first().json.seerrUrl.replace(/\\/+$/, \"\") }}/api/v1/settings/main",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-Api-Key",
+              "value": "={{ ($(\"Secrets (Global Constants)\").first().json.constants?.seerr_api_key || $(\"Secrets (Global Constants)\").first().json.seerr_api_key || \"\").trim() }}"
+            }
+          ]
+        },
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true,
+              "responseFormat": "json"
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "5f2c5da1-e67d-477a-88cc-22e117513e4d",
+      "name": "Should Revoke Seerr (DC)?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.4,
+      "position": [
+        3216,
+        240
+      ],
+      "parameters": {
+        "conditions": {
+          "combinator": "and",
+          "conditions": [
+            {
+              "leftValue": "={{ $(\"Route Reconciliation Action\").item.json.shouldRevokeSeerr }}",
+              "operator": {
+                "operation": "true",
+                "singleValue": true,
+                "type": "boolean"
+              },
+              "rightValue": true
+            }
+          ],
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 1
+          }
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "35c6e655-7dec-449e-ae1b-408b29dcb30a",
+      "name": "Revoke Seerr Permissions (DC)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "onError": "continueRegularOutput",
+      "position": [
+        3440,
+        240
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $(\"Configuration\").first().json.seerrUrl.replace(/\\/+$/, \"\") }}/api/v1/user/{{ $(\"Route Reconciliation Action\").item.json.seerrUserId }}/settings/permissions",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-Api-Key",
+              "value": "={{ ($(\"Secrets (Global Constants)\").first().json.constants?.seerr_api_key || $(\"Secrets (Global Constants)\").first().json.seerr_api_key || \"\").trim() }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\"permissions\":0}",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true,
+              "responseFormat": "json"
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "4f88ed57-3ca0-4c60-9805-f364b880203d",
+      "name": "Should Revoke Seerr (JF)?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.4,
+      "position": [
+        3328,
+        1488
+      ],
+      "parameters": {
+        "conditions": {
+          "combinator": "and",
+          "conditions": [
+            {
+              "leftValue": "={{ $(\"Route Reconciliation Action\").item.json.shouldRevokeSeerr }}",
+              "operator": {
+                "operation": "true",
+                "singleValue": true,
+                "type": "boolean"
+              },
+              "rightValue": true
+            }
+          ],
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 1
+          }
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "fc64b577-40a3-44b5-8240-48f263b56f3d",
+      "name": "Revoke Seerr Permissions (JF)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "onError": "continueRegularOutput",
+      "position": [
+        3552,
+        1488
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $(\"Configuration\").first().json.seerrUrl.replace(/\\/+$/, \"\") }}/api/v1/user/{{ $(\"Route Reconciliation Action\").item.json.seerrUserId }}/settings/permissions",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-Api-Key",
+              "value": "={{ ($(\"Secrets (Global Constants)\").first().json.constants?.seerr_api_key || $(\"Secrets (Global Constants)\").first().json.seerr_api_key || \"\").trim() }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\"permissions\":0}",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true,
+              "responseFormat": "json"
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "178699ec-eed0-449c-9d9c-9d26468ed0cf",
+      "name": "Should Revoke Seerr (Del)?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.4,
+      "position": [
+        3552,
+        2096
+      ],
+      "parameters": {
+        "conditions": {
+          "combinator": "and",
+          "conditions": [
+            {
+              "leftValue": "={{ $(\"Has Watcher to Remove?\").item.json.shouldRevokeSeerr }}",
+              "operator": {
+                "operation": "true",
+                "singleValue": true,
+                "type": "boolean"
+              },
+              "rightValue": true
+            }
+          ],
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 1
+          }
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "35838553-fee6-44a9-b034-882266eca3ad",
+      "name": "Revoke Seerr Permissions (Del)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "onError": "continueRegularOutput",
+      "position": [
+        3776,
+        2096
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $(\"Configuration\").first().json.seerrUrl.replace(/\\/+$/, \"\") }}/api/v1/user/{{ $(\"Has Watcher to Remove?\").item.json.seerrUserId }}/settings/permissions",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-Api-Key",
+              "value": "={{ ($(\"Secrets (Global Constants)\").first().json.constants?.seerr_api_key || $(\"Secrets (Global Constants)\").first().json.seerr_api_key || \"\").trim() }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\"permissions\":0}",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true,
+              "responseFormat": "json"
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "ff13c1a6-d430-4b90-905f-e04f1e97f919",
+      "name": "Should Restore Seerr?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.4,
+      "position": [
+        3440,
+        880
+      ],
+      "parameters": {
+        "conditions": {
+          "combinator": "and",
+          "conditions": [
+            {
+              "leftValue": "={{ $(\"Route Reconciliation Action\").item.json.shouldRestoreSeerr }}",
+              "operator": {
+                "operation": "true",
+                "singleValue": true,
+                "type": "boolean"
+              },
+              "rightValue": true
+            }
+          ],
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 1
+          }
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "b9bd50c5-b671-4a2b-a88b-e1d640632136",
+      "name": "Restore Seerr Permissions",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "onError": "continueRegularOutput",
+      "position": [
+        3664,
+        880
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $(\"Configuration\").first().json.seerrUrl.replace(/\\/+$/, \"\") }}/api/v1/user/{{ $(\"Route Reconciliation Action\").item.json.seerrUserId }}/settings/permissions",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-Api-Key",
+              "value": "={{ ($(\"Secrets (Global Constants)\").first().json.constants?.seerr_api_key || $(\"Secrets (Global Constants)\").first().json.seerr_api_key || \"\").trim() }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ permissions: $(\"Route Reconciliation Action\").item.json.seerrDefaultPermissions }) }}",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true,
+              "responseFormat": "json"
+            }
+          }
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Every 15 Minutes": {
+      "main": [
+        [
+          {
+            "node": "Configuration",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Manual Reconciliation": {
+      "main": [
+        [
+          {
+            "node": "Configuration",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch All Member Links": {
+      "main": [
+        [
+          {
+            "node": "Fetch Jellyfin Users",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch Jellyfin Users": {
+      "main": [
+        [
+          {
+            "node": "Fetch Jellyfin Sessions",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch Jellyfin Sessions": {
+      "main": [
+        [
+          {
+            "node": "Fetch Discord Guild Members",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Compute Reconciliation Actions": {
+      "main": [
+        [
+          {
+            "node": "Route Reconciliation Action",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Route Reconciliation Action": {
+      "main": [
+        [
+          {
+            "node": "Disable Jellyfin User",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Remove Watcher Role (Disabled)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Has Watcher to Remove?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Update Link Row",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Disable Jellyfin User": {
+      "main": [
+        [
+          {
+            "node": "Expand Active Sessions",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Mark Link Disabled (DC)",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Should Revoke Seerr (DC)?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Expand Active Sessions": {
+      "main": [
+        [
+          {
+            "node": "Stop Playback Session",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Stop Playback Session": {
+      "main": [
+        [
+          {
+            "node": "Revoke Jellyfin Device",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Remove Watcher Role (Disabled)": {
+      "main": [
+        [
+          {
+            "node": "Mark Link Disabled (JF)",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Should Revoke Seerr (JF)?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Mark Link Disabled (JF)": {
+      "main": [
+        [
+          {
+            "node": "Log Watcher Removed in #logs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Has Watcher to Remove?": {
+      "main": [
+        [
+          {
+            "node": "Remove Watcher Role (Deleted)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Delete Deleted-JF Link",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Remove Watcher Role (Deleted)": {
+      "main": [
+        [
+          {
+            "node": "Delete Deleted-JF Link",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Delete Deleted-JF Link": {
+      "main": [
+        [
+          {
+            "node": "Log Deleted Link in #logs",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Should Revoke Seerr (Del)?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Update Link Row": {
+      "main": [
+        [
+          {
+            "node": "Should Log Restore?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Should Log Restore?": {
+      "main": [
+        [
+          {
+            "node": "Log Link Restored in #logs",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Should Restore Seerr?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Mark Link Disabled (DC)": {
+      "main": [
+        [
+          {
+            "node": "Log Jellyfin Disabled in #logs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Configuration": {
+      "main": [
+        [
+          {
+            "node": "Secrets (Global Constants)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Secrets (Global Constants)": {
+      "main": [
+        [
+          {
+            "node": "Fetch All Member Links",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch Discord Guild Members": {
+      "main": [
+        [
+          {
+            "node": "Has Seerr Config?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Has Seerr Config?": {
+      "main": [
+        [
+          {
+            "node": "Fetch Seerr Users",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Compute Reconciliation Actions",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch Seerr Users": {
+      "main": [
+        [
+          {
+            "node": "Fetch Seerr Main Settings",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch Seerr Main Settings": {
+      "main": [
+        [
+          {
+            "node": "Compute Reconciliation Actions",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Should Revoke Seerr (DC)?": {
+      "main": [
+        [
+          {
+            "node": "Revoke Seerr Permissions (DC)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Should Revoke Seerr (JF)?": {
+      "main": [
+        [
+          {
+            "node": "Revoke Seerr Permissions (JF)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Should Revoke Seerr (Del)?": {
+      "main": [
+        [
+          {
+            "node": "Revoke Seerr Permissions (Del)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Should Restore Seerr?": {
+      "main": [
+        [
+          {
+            "node": "Restore Seerr Permissions",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "nodeGroups": [
+    {
+      "id": "bd934c20-c378-4e24-b8a3-521758a2e520",
+      "name": "Load Snapshots & Diff",
+      "nodeIds": [
+        "a4e57c2c-0c5b-42bc-aaee-bb212b540638",
+        "c31cd596-0332-4081-9b48-c3e7aa3f91af",
+        "aa0f297b-a604-4869-8d81-3523f5b71e0e",
+        "035c7d4a-5183-4c69-b368-835cc246b30d",
+        "8be62b78-9a6b-42fa-983b-dca0a937e266",
+        "7722ab23-06a2-4d0c-975e-ee7edb03fc23",
+        "fc19a714-a697-46a0-88df-c36675748476",
+        "09ec52bc-9d21-4887-a372-c72af0d1f2a6",
+        "ec58bc51-83d7-4427-a51b-e34ccfafe1d7",
+        "fa643fea-a9ae-409f-8e92-2a8346270766",
+        "83effbcc-e803-418a-8ed8-176306cbde8c",
+        "5afa2b16-7a66-4d8d-8b6f-5f8231a747e9"
+      ],
+      "description": "Fetches Member Links, Jellyfin users/sessions, Discord guild members, and optional Seerr snapshot, then computes safe diffs."
+    },
+    {
+      "id": "2ed008f8-c8e5-450a-a2ff-8db969408038",
+      "name": "Disable Jellyfin Access",
+      "nodeIds": [
+        "600eb72b-471c-499c-93a9-be1b55ebf77b",
+        "1e4d792a-c6f3-4d7e-8223-92d54ff7a799",
+        "1586a0b1-89e0-4b1f-ae36-6208d6066024",
+        "0f93ed66-949a-4584-9481-4db735980142",
+        "5f2c5da1-e67d-477a-88cc-22e117513e4d",
+        "35c6e655-7dec-449e-ae1b-408b29dcb30a",
+        "89d00e37-1859-4492-8377-c66385c2ab20",
+        "36488c09-3108-46fa-8c2f-ec6792584f88"
+      ],
+      "description": "Disables Jellyfin access, stops/revokes active sessions and devices, strips Seerr permissions, marks disabled, and logs to #logs."
+    },
+    {
+      "id": "dce06c79-e983-41cc-a71d-0ed95657d924",
+      "name": "Remove Watcher (JF Disabled)",
+      "nodeIds": [
+        "4d8a7636-eb89-4a40-8400-2c6c49db8f85",
+        "4f88ed57-3ca0-4c60-9805-f364b880203d",
+        "fc64b577-40a3-44b5-8240-48f263b56f3d",
+        "5b9fdac4-8971-4d9a-aae0-ae47b1183bc3",
+        "00849038-30a6-4e87-95d2-7c49af8535e5"
+      ],
+      "description": "Removes Watcher role when Jellyfin account is disabled, strips Seerr permissions, marks link disabled, and logs to #logs."
+    },
+    {
+      "id": "5cad91d4-dc29-4291-8458-46e2d2109fcc",
+      "name": "Cleanup Deleted Jellyfin",
+      "nodeIds": [
+        "54347ff9-7ac6-46dc-ba36-80b059e4a0a9",
+        "ad98d4c6-a2fe-4672-82c3-d46dff164d06",
+        "07492980-ba58-473e-951f-892ccb45536e",
+        "178699ec-eed0-449c-9d9c-9d26468ed0cf",
+        "35838553-fee6-44a9-b034-882266eca3ad",
+        "887085d1-a398-47a9-be3c-d8095b0a4a59"
+      ],
+      "description": "Removes Watcher role if present, deletes orphaned link row, strips Seerr permissions, and logs to #logs."
+    },
+    {
+      "id": "c7e72c98-57c3-4797-811d-a86e9aacbe56",
+      "name": "Sync & Restore Links",
+      "nodeIds": [
+        "b63355ec-705a-4fd9-ad56-da01157e3f60",
+        "ab274c11-90c3-42ec-910c-3f694e699bfc",
+        "ff13c1a6-d430-4b90-905f-e04f1e97f919",
+        "b9bd50c5-b671-4a2b-a88b-e1d640632136",
+        "09caa48a-dd3f-4a6d-bf54-a741fc6599c0"
+      ],
+      "description": "Refreshes cached names/status, restores Seerr default permissions when eligible, and logs when a previously disabled link becomes active again."
+    }
+  ],
+  "settings": {
+    "timezone": "Asia/Manila",
+    "executionOrder": "v1",
+    "errorWorkflow": "lsnj13ecrmOi5Mgx",
+    "availableInMCP": true,
+    "binaryMode": "separate"
+  },
+  "staticData": {
+    "node:Every 15 Minutes": {
+      "recurrenceRules": [
+        null
+      ],
+      "recurrenceRuleSignatures": [
+        null
+      ]
+    }
+  },
+  "pinData": {},
+  "meta": {
+    "aiBuilderAssisted": true,
+    "builderVariant": "mcp"
+  },
+  "tags": [
+    {
+      "id": "QNewOYzyblVWupXs",
+      "name": "space > personal",
+      "createdAt": "2026-07-04T12:40:53.745Z",
+      "updatedAt": "2026-07-05T09:17:37.110Z"
+    },
+    {
+      "id": "NLOXJYm2cXpkM8kQ",
+      "name": "status > wip",
+      "createdAt": "2026-07-05T09:18:05.655Z",
+      "updatedAt": "2026-07-05T09:18:05.655Z"
+    }
+  ],
+  "shared": [
+    {
+      "role": "workflow:owner",
+      "workflowId": "Hd9G995bl5Ml3Buo",
+      "projectId": "0vZLjwuHZlIEiMPU",
+      "project": {
+        "id": "0vZLjwuHZlIEiMPU",
+        "name": "Chris Tayao <me@chrisfromnowhere.me>",
+        "type": "personal",
+        "icon": null,
+        "description": null,
+        "customTelemetryTags": [],
+        "creatorId": "31577cf9-c53d-4d9d-a3be-a40f8759e408",
+        "createdAt": "2026-07-04T12:10:14.466Z",
+        "updatedAt": "2026-07-04T12:14:46.491Z"
+      },
+      "createdAt": "2026-12-25T20:32:16.512Z",
+      "updatedAt": "2026-12-25T20:32:16.512Z"
+    }
+  ],
+  "activeVersion": {
+    "versionId": "df502f40-4131-45d6-999d-9209a98839b0",
+    "workflowId": "Hd9G995bl5Ml3Buo",
+    "nodes": [
+      {
+        "parameters": {
+          "rule": {
+            "interval": [
+              {
+                "field": "minutes",
+                "minutesInterval": 15
+              }
+            ]
+          }
+        },
+        "id": "d62a1e8e-0846-4e88-87da-6f6ccdbe3e9f",
+        "name": "Every 15 Minutes",
+        "type": "n8n-nodes-base.scheduleTrigger",
+        "typeVersion": 1.4,
+        "position": [
+          0,
+          960
+        ]
+      },
+      {
+        "parameters": {
+          "assignments": {
+            "assignments": [
+              {
+                "id": "cfg-guild",
+                "name": "discordGuildId",
+                "type": "string",
+                "value": "916943004810498068"
+              },
+              {
+                "id": "cfg-watcher",
+                "name": "watcherRoleId",
+                "type": "string",
+                "value": "916946624603885569"
+              },
+              {
+                "id": "cfg-logs",
+                "name": "logsChannelId",
+                "type": "string",
+                "value": "1586040209697411312"
+              },
+              {
+                "id": "cfg-jf-url",
+                "name": "jellyfinUrl",
+                "type": "string",
+                "value": "https://watch.cheeseless.party"
+              },
+              {
+                "id": "cfg-seerr-url",
+                "name": "seerrUrl",
+                "type": "string",
+                "value": "https://request.cheeseless.party"
+              }
+            ]
+          },
+          "options": {
+            "dotNotation": false
+          }
+        },
+        "id": "a4e57c2c-0c5b-42bc-aaee-bb212b540638",
+        "name": "Configuration",
+        "type": "n8n-nodes-base.set",
+        "typeVersion": 3.5,
+        "position": [
+          304,
+          1168
+        ]
+      },
+      {
+        "parameters": {},
+        "id": "373536eb-9d2f-43ad-b8b5-995be6e95aee",
+        "name": "Manual Reconciliation",
+        "type": "n8n-nodes-base.manualTrigger",
+        "typeVersion": 1,
+        "position": [
+          0,
+          1152
+        ]
+      },
+      {
+        "parameters": {
+          "operation": "get",
+          "dataTableId": {
+            "__rl": true,
+            "mode": "id",
+            "value": "zkpFil6PrSJ1GDaw",
+            "cachedResultName": "HomeTheater - Member Links"
+          },
+          "returnAll": true
+        },
+        "id": "aa0f297b-a604-4869-8d81-3523f5b71e0e",
+        "name": "Fetch All Member Links",
+        "type": "n8n-nodes-base.dataTable",
+        "typeVersion": 1.1,
+        "position": [
+          752,
+          1168
+        ],
+        "executeOnce": true,
+        "alwaysOutputData": true
+      },
+      {
+        "parameters": {
+          "url": "={{ $(\"Configuration\").first().json.jellyfinUrl.replace(/\\/+$/, \"\") }}/Users",
+          "authentication": "genericCredentialType",
+          "genericAuthType": "httpHeaderAuth",
+          "options": {
+            "response": {
+              "response": {
+                "fullResponse": true,
+                "neverError": true,
+                "responseFormat": "json"
+              }
+            }
+          }
+        },
+        "id": "035c7d4a-5183-4c69-b368-835cc246b30d",
+        "name": "Fetch Jellyfin Users",
+        "type": "n8n-nodes-base.httpRequest",
+        "typeVersion": 4.5,
+        "position": [
+          976,
+          1168
+        ],
+        "executeOnce": true,
+        "credentials": {
+          "httpHeaderAuth": {
+            "id": "slUlO8HrzUC6lWYV",
+            "name": "[Personal] Thirio Jellyfin Header Auth"
+          }
+        }
+      },
+      {
+        "parameters": {
+          "url": "={{ $(\"Configuration\").first().json.jellyfinUrl.replace(/\\/+$/, \"\") }}/Sessions",
+          "authentication": "genericCredentialType",
+          "genericAuthType": "httpHeaderAuth",
+          "options": {
+            "response": {
+              "response": {
+                "fullResponse": true,
+                "neverError": true,
+                "responseFormat": "json"
+              }
+            }
+          }
+        },
+        "id": "8be62b78-9a6b-42fa-983b-dca0a937e266",
+        "name": "Fetch Jellyfin Sessions",
+        "type": "n8n-nodes-base.httpRequest",
+        "typeVersion": 4.5,
+        "position": [
+          1200,
+          1168
+        ],
+        "executeOnce": true,
+        "credentials": {
+          "httpHeaderAuth": {
+            "id": "slUlO8HrzUC6lWYV",
+            "name": "[Personal] Thirio Jellyfin Header Auth"
+          }
+        }
+      },
+      {
+        "parameters": {
+          "url": "=https://discord.com/api/v10/guilds/{{ $(\"Configuration\").first().json.discordGuildId }}/members?limit=1000",
+          "authentication": "predefinedCredentialType",
+          "nodeCredentialType": "discordBotApi",
+          "options": {
+            "response": {
+              "response": {
+                "fullResponse": true,
+                "neverError": true,
+                "responseFormat": "json"
+              }
+            }
+          }
+        },
+        "id": "7722ab23-06a2-4d0c-975e-ee7edb03fc23",
+        "name": "Fetch Discord Guild Members",
+        "type": "n8n-nodes-base.httpRequest",
+        "typeVersion": 4.5,
+        "position": [
+          1424,
+          1168
+        ],
+        "executeOnce": true,
+        "credentials": {
+          "discordBotApi": {
+            "id": "iM3mTaBTE7ulCF38",
+            "name": "[Personal] HomeTheater"
+          }
+        }
+      },
+      {
+        "parameters": {
+          "jsCode": "/**\n * @param {any} id\n * @returns {string}\n */\nfunction normalizeJfId(id) {\n  return String(id || '').trim().toLowerCase().replace(/-/g, '');\n}\n\nfunction main() {\n  const cfg = $('Configuration').first()?.json ?? {};\n  const watcherRoleId = String(cfg.watcherRoleId || '').trim();\n  const linkItems = $('Fetch All Member Links').all();\n  const rows = linkItems\n    .map((item) => item?.json)\n    .filter((r) => r && String(r.discord_user_id || '').trim());\n\n  if (rows.length === 0) {\n    return [];\n  }\n\n  const jfResp = $('Fetch Jellyfin Users').first()?.json ?? {};\n  const jfStatus = Number(jfResp.statusCode || 0);\n  const jfBody = jfResp.body !== undefined ? jfResp.body : jfResp;\n  if (jfStatus !== 200 || !Array.isArray(jfBody)) {\n    throw new Error(\n      'Aborting reconciliation: Jellyfin /Users returned HTTP ' +\n        jfStatus +\n        ' or non-array body.'\n    );\n  }\n\n  const dcResp = $('Fetch Discord Guild Members').first()?.json ?? {};\n  const dcStatus = Number(dcResp.statusCode || 0);\n  const dcBody = dcResp.body !== undefined ? dcResp.body : dcResp;\n  if (dcStatus !== 200 || !Array.isArray(dcBody) || dcBody.length === 0) {\n    throw new Error(\n      'Aborting reconciliation: Discord guild members returned HTTP ' +\n        dcStatus +\n        ' (empty or non-array). Ensure Server Members Intent is enabled in Discord Developer Portal > Bot.'\n    );\n  }\n\n  const sessResp = $('Fetch Jellyfin Sessions').first()?.json ?? {};\n  const sessStatus = Number(sessResp.statusCode || 0);\n  const sessBody = sessResp.body !== undefined ? sessResp.body : sessResp;\n  /** @type {Array<Record<string, any>>} */\n  const allSessions = sessStatus === 200 && Array.isArray(sessBody) ? sessBody : [];\n\n  /** @type {Map<string, Record<string, any>>} */\n  const seerrMap = new Map();\n  try {\n    const seerrResp = $('Fetch Seerr Users').first()?.json ?? {};\n    const seerrStatus = Number(seerrResp.statusCode || 0);\n    const seerrBody = seerrResp.body !== undefined ? seerrResp.body : seerrResp;\n    /** @type {Array<Record<string, any>>} */\n    const seerrList = Array.isArray(seerrBody?.results)\n      ? seerrBody.results\n      : Array.isArray(seerrBody)\n        ? seerrBody\n        : [];\n    if (seerrStatus === 200) {\n      for (const su of seerrList) {\n        const key = normalizeJfId(su?.jellyfinUserId);\n        if (key && su && su.id !== undefined) {\n          seerrMap.set(key, su);\n        }\n      }\n    }\n  } catch {}\n\n  let seerrDefaultPermissions = 0;\n  try {\n    const settingsResp = $('Fetch Seerr Main Settings').first()?.json ?? {};\n    const settingsStatus = Number(settingsResp.statusCode || 0);\n    const settingsBody = settingsResp.body !== undefined ? settingsResp.body : settingsResp;\n    const rawDef = Number(settingsBody?.defaultPermissions || 0);\n    if (settingsStatus === 200 && Number.isFinite(rawDef) && rawDef > 0) {\n      seerrDefaultPermissions = rawDef;\n    }\n  } catch {}\n\n  /** @type {Map<string, Record<string, any>>} */\n  const jfMap = new Map();\n  for (const u of jfBody) {\n    if (u && u.Id) {\n      jfMap.set(String(u.Id).toLowerCase(), u);\n    }\n  }\n\n  /** @type {Map<string, Record<string, any>>} */\n  const dcMap = new Map();\n  for (const m of dcBody) {\n    const u = m?.user;\n    if (u && u.id) {\n      dcMap.set(String(u.id), m);\n    }\n  }\n\n  /** @type {Map<string, Array<{ sessionId: string, deviceId: string, isPlaying: boolean }>>} */\n  const sessByUser = new Map();\n  for (const s of allSessions) {\n    const uid = String(s?.UserId || '').toLowerCase();\n    if (!uid) continue;\n    const list = sessByUser.get(uid) || [];\n    list.push({\n      sessionId: String(s?.Id || ''),\n      deviceId: String(s?.DeviceId || ''),\n      isPlaying: Boolean(s?.NowPlayingItem),\n    });\n    sessByUser.set(uid, list);\n  }\n\n  const syncedAt = new Date().toISOString();\n  /** @type {Array<{ json: Record<string, any> }>} */\n  const actions = [];\n\n  for (const row of rows) {\n    const discordUserId = String(row.discord_user_id || '').trim();\n    const oldDcUsername = String(row.discord_username || '');\n    const oldDcDisplay = String(row.discord_display_name || '');\n    const jellyfinUserId = String(row.jellyfin_user_id || '').trim();\n    const oldJfUsername = String(row.jellyfin_username || '');\n    const linkStatus = String(row.status || 'active').toLowerCase();\n    const rowProtected = Boolean(row.protected);\n\n    const dcMember = dcMap.get(discordUserId) || null;\n    const dcInGuild = Boolean(dcMember);\n    const dcRoles = dcMember && Array.isArray(dcMember.roles)\n      ? dcMember.roles.map(String)\n      : [];\n    const hasWatcher = dcInGuild && dcRoles.includes(watcherRoleId);\n    const nextDcUsername = dcMember?.user?.username\n      ? String(dcMember.user.username).trim().toLowerCase()\n      : oldDcUsername;\n    const nextDcDisplay = dcMember\n      ? String(dcMember.nick || dcMember.user?.global_name || nextDcUsername).trim()\n      : oldDcDisplay;\n\n    const jfKey = jellyfinUserId.toLowerCase();\n    const jfNorm = normalizeJfId(jellyfinUserId);\n    const jfUser = jfMap.get(jfKey) || null;\n    const jfExists = Boolean(jfUser);\n    const jfPolicy = jfUser?.Policy && typeof jfUser.Policy === 'object' ? jfUser.Policy : {};\n    const jfIsAdmin = Boolean(jfPolicy.IsAdministrator);\n    const jfDisabled = Boolean(jfPolicy.IsDisabled);\n    const nextJfUsername = jfUser?.Name ? String(jfUser.Name).trim() : oldJfUsername;\n\n    const seerrUser = jfNorm ? seerrMap.get(jfNorm) || null : null;\n    const seerrUserId =\n      seerrUser && Number.isFinite(Number(seerrUser.id)) ? Number(seerrUser.id) : null;\n    const seerrPermissions = seerrUser ? Number(seerrUser.permissions || 0) : 0;\n    const seerrIsAdmin = Boolean(\n      seerrUser && (Number(seerrUser.id) === 1 || (seerrPermissions & 2) !== 0)\n    );\n    const shouldRevokeSeerr = Boolean(seerrUserId && !seerrIsAdmin && seerrPermissions !== 0);\n    const shouldRestoreSeerr = Boolean(\n      seerrUserId && !seerrIsAdmin && seerrPermissions === 0 && seerrDefaultPermissions > 0\n    );\n\n    const isProtected = rowProtected || jfIsAdmin;\n    const nameChanged =\n      nextDcUsername !== oldDcUsername ||\n      nextDcDisplay !== oldDcDisplay ||\n      nextJfUsername !== oldJfUsername ||\n      (jfIsAdmin && !rowProtected);\n\n    if (isProtected) {\n      if (nameChanged) {\n        actions.push({\n          json: {\n            action: 'sync_status',\n            discordUserId,\n            discordUsername: nextDcUsername,\n            discordDisplayName: nextDcDisplay,\n            jellyfinUserId,\n            jellyfinUsername: nextJfUsername,\n            status: linkStatus,\n            isProtected: true,\n            shouldRemoveWatcher: false,\n            logRestore: false,\n            reason: 'Cached profile refreshed (protected/admin account).',\n            disabledPolicy: null,\n            sessions: [],\n            seerrUserId,\n            shouldRevokeSeerr: false,\n            shouldRestoreSeerr: false,\n            seerrDefaultPermissions,\n            syncedAt,\n          },\n        });\n      }\n      continue;\n    }\n\n    if (!jfExists) {\n      actions.push({\n        json: {\n          action: 'jellyfin_deleted',\n          discordUserId,\n          discordUsername: nextDcUsername,\n          discordDisplayName: nextDcDisplay,\n          jellyfinUserId,\n          jellyfinUsername: nextJfUsername,\n          status: 'unlinked',\n          isProtected: false,\n          shouldRemoveWatcher: hasWatcher,\n          logRestore: false,\n          reason: 'Jellyfin account no longer exists on the server.',\n          disabledPolicy: null,\n          sessions: [],\n          seerrUserId,\n          shouldRevokeSeerr,\n          shouldRestoreSeerr: false,\n          seerrDefaultPermissions,\n          syncedAt,\n        },\n      });\n      continue;\n    }\n\n    if (!dcInGuild || !hasWatcher) {\n      if (jfDisabled && linkStatus === 'disabled' && !shouldRevokeSeerr) {\n        continue;\n      }\n      const reason = !dcInGuild\n        ? 'Discord user is no longer in Thirio Home Theater.'\n        : 'Discord user no longer has the Watcher role.';\n      actions.push({\n        json: {\n          action: 'disable_jellyfin',\n          discordUserId,\n          discordUsername: nextDcUsername,\n          discordDisplayName: nextDcDisplay,\n          jellyfinUserId,\n          jellyfinUsername: nextJfUsername,\n          status: 'disabled',\n          isProtected: false,\n          shouldRemoveWatcher: false,\n          logRestore: false,\n          reason,\n          disabledPolicy: { ...jfPolicy, IsDisabled: true },\n          sessions: sessByUser.get(jfKey) || [],\n          seerrUserId,\n          shouldRevokeSeerr,\n          shouldRestoreSeerr: false,\n          seerrDefaultPermissions,\n          syncedAt,\n        },\n      });\n      continue;\n    }\n\n    if (jfDisabled) {\n      actions.push({\n        json: {\n          action: 'remove_watcher',\n          discordUserId,\n          discordUsername: nextDcUsername,\n          discordDisplayName: nextDcDisplay,\n          jellyfinUserId,\n          jellyfinUsername: nextJfUsername,\n          status: 'disabled',\n          isProtected: false,\n          shouldRemoveWatcher: true,\n          logRestore: false,\n          reason: 'Linked Jellyfin account is disabled.',\n          disabledPolicy: null,\n          sessions: [],\n          seerrUserId,\n          shouldRevokeSeerr,\n          shouldRestoreSeerr: false,\n          seerrDefaultPermissions,\n          syncedAt,\n        },\n      });\n      continue;\n    }\n\n    if (linkStatus !== 'active') {\n      actions.push({\n        json: {\n          action: 'sync_status',\n          discordUserId,\n          discordUsername: nextDcUsername,\n          discordDisplayName: nextDcDisplay,\n          jellyfinUserId,\n          jellyfinUsername: nextJfUsername,\n          status: 'active',\n          isProtected: false,\n          shouldRemoveWatcher: false,\n          logRestore: true,\n          reason: 'Both Discord Watcher role and Jellyfin account are active again.',\n          disabledPolicy: null,\n          sessions: [],\n          seerrUserId,\n          shouldRevokeSeerr: false,\n          shouldRestoreSeerr,\n          seerrDefaultPermissions,\n          syncedAt,\n        },\n      });\n      continue;\n    }\n\n    if (nameChanged) {\n      actions.push({\n        json: {\n          action: 'sync_status',\n          discordUserId,\n          discordUsername: nextDcUsername,\n          discordDisplayName: nextDcDisplay,\n          jellyfinUserId,\n          jellyfinUsername: nextJfUsername,\n          status: 'active',\n          isProtected: false,\n          shouldRemoveWatcher: false,\n          logRestore: false,\n          reason: 'Cached profile refreshed.',\n          disabledPolicy: null,\n          sessions: [],\n          seerrUserId,\n          shouldRevokeSeerr: false,\n          shouldRestoreSeerr: false,\n          seerrDefaultPermissions,\n          syncedAt,\n        },\n      });\n    }\n  }\n\n  return actions;\n}\n\n// @ts-ignore Top-level return in n8n execution scope\nreturn main();"
+        },
+        "id": "fa643fea-a9ae-409f-8e92-2a8346270766",
+        "name": "Compute Reconciliation Actions",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          2320,
+          1168
+        ]
+      },
+      {
+        "parameters": {
+          "rules": {
+            "values": [
+              {
+                "conditions": {
+                  "options": {
+                    "caseSensitive": true,
+                    "leftValue": "",
+                    "typeValidation": "strict",
+                    "version": 1
+                  },
+                  "conditions": [
+                    {
+                      "leftValue": "={{ $json.action }}",
+                      "operator": {
+                        "type": "string",
+                        "operation": "equals"
+                      },
+                      "rightValue": "disable_jellyfin"
+                    }
+                  ],
+                  "combinator": "and"
+                }
+              },
+              {
+                "conditions": {
+                  "options": {
+                    "caseSensitive": true,
+                    "leftValue": "",
+                    "typeValidation": "strict",
+                    "version": 1
+                  },
+                  "conditions": [
+                    {
+                      "leftValue": "={{ $json.action }}",
+                      "operator": {
+                        "type": "string",
+                        "operation": "equals"
+                      },
+                      "rightValue": "remove_watcher"
+                    }
+                  ],
+                  "combinator": "and"
+                }
+              },
+              {
+                "conditions": {
+                  "options": {
+                    "caseSensitive": true,
+                    "leftValue": "",
+                    "typeValidation": "strict",
+                    "version": 1
+                  },
+                  "conditions": [
+                    {
+                      "leftValue": "={{ $json.action }}",
+                      "operator": {
+                        "type": "string",
+                        "operation": "equals"
+                      },
+                      "rightValue": "jellyfin_deleted"
+                    }
+                  ],
+                  "combinator": "and"
+                }
+              },
+              {
+                "conditions": {
+                  "options": {
+                    "caseSensitive": true,
+                    "leftValue": "",
+                    "typeValidation": "strict",
+                    "version": 1
+                  },
+                  "conditions": [
+                    {
+                      "leftValue": "={{ $json.action }}",
+                      "operator": {
+                        "type": "string",
+                        "operation": "equals"
+                      },
+                      "rightValue": "sync_status"
+                    }
+                  ],
+                  "combinator": "and"
+                }
+              }
+            ]
+          },
+          "options": {}
+        },
+        "id": "83effbcc-e803-418a-8ed8-176306cbde8c",
+        "name": "Route Reconciliation Action",
+        "type": "n8n-nodes-base.switch",
+        "typeVersion": 3.5,
+        "position": [
+          2544,
+          1136
+        ]
+      },
+      {
+        "parameters": {
+          "method": "POST",
+          "url": "={{ $(\"Configuration\").first().json.jellyfinUrl.replace(/\\/+$/, \"\") }}/Users/{{ $json.jellyfinUserId }}/Policy",
+          "authentication": "genericCredentialType",
+          "genericAuthType": "httpHeaderAuth",
+          "sendBody": true,
+          "specifyBody": "json",
+          "jsonBody": "={{ JSON.stringify($json.disabledPolicy) }}",
+          "options": {}
+        },
+        "id": "600eb72b-471c-499c-93a9-be1b55ebf77b",
+        "name": "Disable Jellyfin User",
+        "type": "n8n-nodes-base.httpRequest",
+        "typeVersion": 4.5,
+        "position": [
+          2992,
+          48
+        ],
+        "credentials": {
+          "httpHeaderAuth": {
+            "id": "slUlO8HrzUC6lWYV",
+            "name": "[Personal] Thirio Jellyfin Header Auth"
+          }
+        },
+        "onError": "continueRegularOutput"
+      },
+      {
+        "parameters": {
+          "jsCode": "function main() {\n  const items = $('Route Reconciliation Action').all(0);\n  /** @type {Array<{ json: { sessionId: string, deviceId: string, isPlaying: boolean } }>} */\n  const out = [];\n  for (const item of items) {\n    const sessions = Array.isArray(item?.json?.sessions) ? item.json.sessions : [];\n    for (const s of sessions) {\n      const sessionId = String(s?.sessionId || '').trim();\n      const deviceId = String(s?.deviceId || '').trim();\n      if (!sessionId && !deviceId) continue;\n      out.push({\n        json: {\n          sessionId,\n          deviceId,\n          isPlaying: Boolean(s?.isPlaying),\n        },\n      });\n    }\n  }\n  return out;\n}\n\n// @ts-ignore Top-level return in n8n execution scope\nreturn main();"
+        },
+        "id": "1e4d792a-c6f3-4d7e-8223-92d54ff7a799",
+        "name": "Expand Active Sessions",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          3216,
+          -144
+        ],
+        "executeOnce": true
+      },
+      {
+        "parameters": {
+          "method": "POST",
+          "url": "={{ $(\"Configuration\").first().json.jellyfinUrl.replace(/\\/+$/, \"\") }}/Sessions/{{ $json.sessionId }}/Playing/Stop",
+          "authentication": "genericCredentialType",
+          "genericAuthType": "httpHeaderAuth",
+          "options": {}
+        },
+        "id": "1586a0b1-89e0-4b1f-ae36-6208d6066024",
+        "name": "Stop Playback Session",
+        "type": "n8n-nodes-base.httpRequest",
+        "typeVersion": 4.5,
+        "position": [
+          3440,
+          -144
+        ],
+        "credentials": {
+          "httpHeaderAuth": {
+            "id": "slUlO8HrzUC6lWYV",
+            "name": "[Personal] Thirio Jellyfin Header Auth"
+          }
+        },
+        "onError": "continueRegularOutput"
+      },
+      {
+        "parameters": {
+          "method": "DELETE",
+          "url": "={{ $(\"Configuration\").first().json.jellyfinUrl.replace(/\\/+$/, \"\") }}/Devices?id={{ encodeURIComponent($(\"Expand Active Sessions\").item.json.deviceId) }}",
+          "authentication": "genericCredentialType",
+          "genericAuthType": "httpHeaderAuth",
+          "options": {}
+        },
+        "id": "0f93ed66-949a-4584-9481-4db735980142",
+        "name": "Revoke Jellyfin Device",
+        "type": "n8n-nodes-base.httpRequest",
+        "typeVersion": 4.5,
+        "position": [
+          3664,
+          -144
+        ],
+        "credentials": {
+          "httpHeaderAuth": {
+            "id": "slUlO8HrzUC6lWYV",
+            "name": "[Personal] Thirio Jellyfin Header Auth"
+          }
+        },
+        "onError": "continueRegularOutput"
+      },
+      {
+        "parameters": {
+          "method": "DELETE",
+          "url": "=https://discord.com/api/v10/guilds/{{ $(\"Configuration\").first().json.discordGuildId }}/members/{{ $json.discordUserId }}/roles/{{ $(\"Configuration\").first().json.watcherRoleId }}",
+          "authentication": "predefinedCredentialType",
+          "nodeCredentialType": "discordBotApi",
+          "options": {}
+        },
+        "id": "4d8a7636-eb89-4a40-8400-2c6c49db8f85",
+        "name": "Remove Watcher Role (Disabled)",
+        "type": "n8n-nodes-base.httpRequest",
+        "typeVersion": 4.5,
+        "position": [
+          3104,
+          1392
+        ],
+        "credentials": {
+          "discordBotApi": {
+            "id": "iM3mTaBTE7ulCF38",
+            "name": "[Personal] HomeTheater"
+          }
+        },
+        "onError": "continueRegularOutput"
+      },
+      {
+        "parameters": {
+          "operation": "update",
+          "dataTableId": {
+            "__rl": true,
+            "mode": "id",
+            "value": "zkpFil6PrSJ1GDaw",
+            "cachedResultName": "HomeTheater - Member Links"
+          },
+          "matchType": "allConditions",
+          "filters": {
+            "conditions": [
+              {
+                "keyName": "discord_user_id",
+                "keyValue": "={{ $(\"Route Reconciliation Action\").item.json.discordUserId }}"
+              }
+            ]
+          },
+          "columns": {
+            "mappingMode": "defineBelow",
+            "value": {
+              "status": "disabled",
+              "discord_username": "={{ $(\"Route Reconciliation Action\").item.json.discordUsername }}",
+              "discord_display_name": "={{ $(\"Route Reconciliation Action\").item.json.discordDisplayName }}",
+              "jellyfin_username": "={{ $(\"Route Reconciliation Action\").item.json.jellyfinUsername }}",
+              "last_synced_at": "={{ $(\"Route Reconciliation Action\").item.json.syncedAt }}"
+            },
+            "schema": [
+              {
+                "id": "status",
+                "displayName": "status",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "type": "string",
+                "canBeUsedToMatch": false
+              },
+              {
+                "id": "discord_username",
+                "displayName": "discord_username",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "type": "string",
+                "canBeUsedToMatch": false
+              },
+              {
+                "id": "discord_display_name",
+                "displayName": "discord_display_name",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "type": "string",
+                "canBeUsedToMatch": false
+              },
+              {
+                "id": "jellyfin_username",
+                "displayName": "jellyfin_username",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "type": "string",
+                "canBeUsedToMatch": false
+              },
+              {
+                "id": "last_synced_at",
+                "displayName": "last_synced_at",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "type": "string",
+                "canBeUsedToMatch": false
+              }
+            ]
+          },
+          "options": {}
+        },
+        "id": "5b9fdac4-8971-4d9a-aae0-ae47b1183bc3",
+        "name": "Mark Link Disabled (JF)",
+        "type": "n8n-nodes-base.dataTable",
+        "typeVersion": 1.1,
+        "position": [
+          3328,
+          1296
+        ]
+      },
+      {
+        "parameters": {
+          "resource": "message",
+          "guildId": {
+            "__rl": true,
+            "mode": "id",
+            "value": "={{ $(\"Configuration\").first().json.discordGuildId }}"
+          },
+          "channelId": {
+            "__rl": true,
+            "mode": "id",
+            "value": "={{ $(\"Configuration\").first().json.logsChannelId }}"
+          },
+          "options": {},
+          "embeds": {
+            "values": [
+              {
+                "description": "=**Discord:** <@{{ $(\"Route Reconciliation Action\").item.json.discordUserId }}> (`@{{ $(\"Route Reconciliation Action\").item.json.discordUsername }}`)\n**Jellyfin:** `{{ $(\"Route Reconciliation Action\").item.json.jellyfinUsername }}` (`{{ $(\"Route Reconciliation Action\").item.json.jellyfinUserId }}`)\n**Reason:** {{ $(\"Route Reconciliation Action\").item.json.reason }}\n**Action:** Removed Watcher role and marked link disabled.{{ $(\"Route Reconciliation Action\").item.json.shouldRevokeSeerr ? \"\\n**Seerr:** Permissions stripped to `0`.\" : \"\" }}",
+                "color": "#F59E0B",
+                "title": "Watcher Role Removed"
+              }
+            ]
+          }
+        },
+        "id": "00849038-30a6-4e87-95d2-7c49af8535e5",
+        "name": "Log Watcher Removed in #logs",
+        "type": "n8n-nodes-base.discord",
+        "typeVersion": 2,
+        "position": [
+          3552,
+          1296
+        ],
+        "webhookId": "80dbe752-9d14-40e8-a145-a85b5302d159",
+        "credentials": {
+          "discordBotApi": {
+            "id": "iM3mTaBTE7ulCF38",
+            "name": "[Personal] HomeTheater"
+          }
+        },
+        "onError": "continueRegularOutput"
+      },
+      {
+        "parameters": {
+          "conditions": {
+            "options": {
+              "caseSensitive": true,
+              "leftValue": "",
+              "typeValidation": "strict",
+              "version": 1
+            },
+            "conditions": [
+              {
+                "leftValue": "={{ $json.shouldRemoveWatcher }}",
+                "operator": {
+                  "type": "boolean",
+                  "operation": "true",
+                  "singleValue": true
+                },
+                "rightValue": true
+              }
+            ],
+            "combinator": "and"
+          },
+          "options": {}
+        },
+        "id": "54347ff9-7ac6-46dc-ba36-80b059e4a0a9",
+        "name": "Has Watcher to Remove?",
+        "type": "n8n-nodes-base.if",
+        "typeVersion": 2.4,
+        "position": [
+          2880,
+          2000
+        ]
+      },
+      {
+        "parameters": {
+          "method": "DELETE",
+          "url": "=https://discord.com/api/v10/guilds/{{ $(\"Configuration\").first().json.discordGuildId }}/members/{{ $json.discordUserId }}/roles/{{ $(\"Configuration\").first().json.watcherRoleId }}",
+          "authentication": "predefinedCredentialType",
+          "nodeCredentialType": "discordBotApi",
+          "options": {}
+        },
+        "id": "ad98d4c6-a2fe-4672-82c3-d46dff164d06",
+        "name": "Remove Watcher Role (Deleted)",
+        "type": "n8n-nodes-base.httpRequest",
+        "typeVersion": 4.5,
+        "position": [
+          3104,
+          1920
+        ],
+        "credentials": {
+          "discordBotApi": {
+            "id": "iM3mTaBTE7ulCF38",
+            "name": "[Personal] HomeTheater"
+          }
+        },
+        "onError": "continueRegularOutput"
+      },
+      {
+        "parameters": {
+          "operation": "deleteRows",
+          "dataTableId": {
+            "__rl": true,
+            "mode": "id",
+            "value": "zkpFil6PrSJ1GDaw",
+            "cachedResultName": "HomeTheater - Member Links"
+          },
+          "matchType": "allConditions",
+          "filters": {
+            "conditions": [
+              {
+                "keyName": "discord_user_id",
+                "keyValue": "={{ $(\"Has Watcher to Remove?\").item.json.discordUserId }}"
+              }
+            ]
+          },
+          "options": {}
+        },
+        "id": "07492980-ba58-473e-951f-892ccb45536e",
+        "name": "Delete Deleted-JF Link",
+        "type": "n8n-nodes-base.dataTable",
+        "typeVersion": 1.1,
+        "position": [
+          3328,
+          2000
+        ],
+        "alwaysOutputData": true
+      },
+      {
+        "parameters": {
+          "resource": "message",
+          "guildId": {
+            "__rl": true,
+            "mode": "id",
+            "value": "={{ $(\"Configuration\").first().json.discordGuildId }}"
+          },
+          "channelId": {
+            "__rl": true,
+            "mode": "id",
+            "value": "={{ $(\"Configuration\").first().json.logsChannelId }}"
+          },
+          "options": {},
+          "embeds": {
+            "values": [
+              {
+                "description": "=**Discord:** <@{{ $(\"Has Watcher to Remove?\").item.json.discordUserId }}> (`@{{ $(\"Has Watcher to Remove?\").item.json.discordUsername }}`)\n**Jellyfin:** `{{ $(\"Has Watcher to Remove?\").item.json.jellyfinUsername }}` (`{{ $(\"Has Watcher to Remove?\").item.json.jellyfinUserId }}`)\n**Reason:** {{ $(\"Has Watcher to Remove?\").item.json.reason }}\n**Action:** Removed link row and cleared Watcher role if present.{{ $(\"Has Watcher to Remove?\").item.json.shouldRevokeSeerr ? \"\\n**Seerr:** Permissions stripped to `0`.\" : \"\" }}",
+                "color": "#F59E0B",
+                "title": "Member Unlinked (Jellyfin Deleted)"
+              }
+            ]
+          }
+        },
+        "id": "887085d1-a398-47a9-be3c-d8095b0a4a59",
+        "name": "Log Deleted Link in #logs",
+        "type": "n8n-nodes-base.discord",
+        "typeVersion": 2,
+        "position": [
+          3552,
+          1904
+        ],
+        "webhookId": "3e36e3ab-d160-4e2c-929b-0255525c2cd1",
+        "credentials": {
+          "discordBotApi": {
+            "id": "iM3mTaBTE7ulCF38",
+            "name": "[Personal] HomeTheater"
+          }
+        },
+        "onError": "continueRegularOutput"
+      },
+      {
+        "parameters": {
+          "operation": "update",
+          "dataTableId": {
+            "__rl": true,
+            "mode": "id",
+            "value": "zkpFil6PrSJ1GDaw",
+            "cachedResultName": "HomeTheater - Member Links"
+          },
+          "matchType": "allConditions",
+          "filters": {
+            "conditions": [
+              {
+                "keyName": "discord_user_id",
+                "keyValue": "={{ $json.discordUserId }}"
+              }
+            ]
+          },
+          "columns": {
+            "mappingMode": "defineBelow",
+            "value": {
+              "status": "={{ $json.status }}",
+              "discord_username": "={{ $json.discordUsername }}",
+              "discord_display_name": "={{ $json.discordDisplayName }}",
+              "jellyfin_username": "={{ $json.jellyfinUsername }}",
+              "protected": "={{ $json.isProtected }}",
+              "last_synced_at": "={{ $json.syncedAt }}"
+            },
+            "schema": [
+              {
+                "id": "status",
+                "displayName": "status",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "type": "string",
+                "canBeUsedToMatch": false
+              },
+              {
+                "id": "discord_username",
+                "displayName": "discord_username",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "type": "string",
+                "canBeUsedToMatch": false
+              },
+              {
+                "id": "discord_display_name",
+                "displayName": "discord_display_name",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "type": "string",
+                "canBeUsedToMatch": false
+              },
+              {
+                "id": "jellyfin_username",
+                "displayName": "jellyfin_username",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "type": "string",
+                "canBeUsedToMatch": false
+              },
+              {
+                "id": "protected",
+                "displayName": "protected",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "type": "boolean",
+                "canBeUsedToMatch": false
+              },
+              {
+                "id": "last_synced_at",
+                "displayName": "last_synced_at",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "type": "string",
+                "canBeUsedToMatch": false
+              }
+            ]
+          },
+          "options": {}
+        },
+        "id": "b63355ec-705a-4fd9-ad56-da01157e3f60",
+        "name": "Update Link Row",
+        "type": "n8n-nodes-base.dataTable",
+        "typeVersion": 1.1,
+        "position": [
+          2992,
+          784
+        ]
+      },
+      {
+        "parameters": {
+          "conditions": {
+            "options": {
+              "caseSensitive": true,
+              "leftValue": "",
+              "typeValidation": "strict",
+              "version": 1
+            },
+            "conditions": [
+              {
+                "leftValue": "={{ $(\"Route Reconciliation Action\").item.json.logRestore }}",
+                "operator": {
+                  "type": "boolean",
+                  "operation": "true",
+                  "singleValue": true
+                },
+                "rightValue": true
+              }
+            ],
+            "combinator": "and"
+          },
+          "options": {}
+        },
+        "id": "ab274c11-90c3-42ec-910c-3f694e699bfc",
+        "name": "Should Log Restore?",
+        "type": "n8n-nodes-base.if",
+        "typeVersion": 2.4,
+        "position": [
+          3216,
+          784
+        ]
+      },
+      {
+        "parameters": {
+          "resource": "message",
+          "guildId": {
+            "__rl": true,
+            "mode": "id",
+            "value": "={{ $(\"Configuration\").first().json.discordGuildId }}"
+          },
+          "channelId": {
+            "__rl": true,
+            "mode": "id",
+            "value": "={{ $(\"Configuration\").first().json.logsChannelId }}"
+          },
+          "options": {},
+          "embeds": {
+            "values": [
+              {
+                "description": "=**Discord:** <@{{ $(\"Route Reconciliation Action\").item.json.discordUserId }}> (`@{{ $(\"Route Reconciliation Action\").item.json.discordUsername }}`)\n**Jellyfin:** `{{ $(\"Route Reconciliation Action\").item.json.jellyfinUsername }}` (`{{ $(\"Route Reconciliation Action\").item.json.jellyfinUserId }}`)\n**Reason:** {{ $(\"Route Reconciliation Action\").item.json.reason }}{{ $(\"Route Reconciliation Action\").item.json.shouldRestoreSeerr ? \"\\n**Seerr:** Restored default permissions.\" : \"\" }}",
+                "color": "#10B981",
+                "title": "Member Link Restored"
+              }
+            ]
+          }
+        },
+        "id": "09caa48a-dd3f-4a6d-bf54-a741fc6599c0",
+        "name": "Log Link Restored in #logs",
+        "type": "n8n-nodes-base.discord",
+        "typeVersion": 2,
+        "position": [
+          3440,
+          688
+        ],
+        "webhookId": "1e8d6960-b173-4b54-8b39-81202f04fee2",
+        "credentials": {
+          "discordBotApi": {
+            "id": "iM3mTaBTE7ulCF38",
+            "name": "[Personal] HomeTheater"
+          }
+        },
+        "onError": "continueRegularOutput"
+      },
+      {
+        "parameters": {
+          "operation": "update",
+          "dataTableId": {
+            "__rl": true,
+            "mode": "id",
+            "value": "zkpFil6PrSJ1GDaw",
+            "cachedResultName": "HomeTheater - Member Links"
+          },
+          "matchType": "allConditions",
+          "filters": {
+            "conditions": [
+              {
+                "keyName": "discord_user_id",
+                "keyValue": "={{ $(\"Route Reconciliation Action\").item.json.discordUserId }}"
+              }
+            ]
+          },
+          "columns": {
+            "mappingMode": "defineBelow",
+            "value": {
+              "status": "disabled",
+              "discord_username": "={{ $(\"Route Reconciliation Action\").item.json.discordUsername }}",
+              "discord_display_name": "={{ $(\"Route Reconciliation Action\").item.json.discordDisplayName }}",
+              "jellyfin_username": "={{ $(\"Route Reconciliation Action\").item.json.jellyfinUsername }}",
+              "last_synced_at": "={{ $(\"Route Reconciliation Action\").item.json.syncedAt }}"
+            },
+            "schema": [
+              {
+                "id": "status",
+                "displayName": "status",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "type": "string",
+                "canBeUsedToMatch": false
+              },
+              {
+                "id": "discord_username",
+                "displayName": "discord_username",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "type": "string",
+                "canBeUsedToMatch": false
+              },
+              {
+                "id": "discord_display_name",
+                "displayName": "discord_display_name",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "type": "string",
+                "canBeUsedToMatch": false
+              },
+              {
+                "id": "jellyfin_username",
+                "displayName": "jellyfin_username",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "type": "string",
+                "canBeUsedToMatch": false
+              },
+              {
+                "id": "last_synced_at",
+                "displayName": "last_synced_at",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "type": "string",
+                "canBeUsedToMatch": false
+              }
+            ]
+          },
+          "options": {}
+        },
+        "id": "89d00e37-1859-4492-8377-c66385c2ab20",
+        "name": "Mark Link Disabled (DC)",
+        "type": "n8n-nodes-base.dataTable",
+        "typeVersion": 1.1,
+        "position": [
+          3216,
+          48
+        ]
+      },
+      {
+        "parameters": {
+          "resource": "message",
+          "guildId": {
+            "__rl": true,
+            "mode": "id",
+            "value": "={{ $(\"Configuration\").first().json.discordGuildId }}"
+          },
+          "channelId": {
+            "__rl": true,
+            "mode": "id",
+            "value": "={{ $(\"Configuration\").first().json.logsChannelId }}"
+          },
+          "options": {},
+          "embeds": {
+            "values": [
+              {
+                "description": "=**Discord:** <@{{ $(\"Route Reconciliation Action\").item.json.discordUserId }}> (`@{{ $(\"Route Reconciliation Action\").item.json.discordUsername }}`)\n**Jellyfin:** `{{ $(\"Route Reconciliation Action\").item.json.jellyfinUsername }}` (`{{ $(\"Route Reconciliation Action\").item.json.jellyfinUserId }}`)\n**Reason:** {{ $(\"Route Reconciliation Action\").item.json.reason }}\n**Action:** Account disabled and active sessions stopped/revoked.{{ $(\"Route Reconciliation Action\").item.json.shouldRevokeSeerr ? \"\\n**Seerr:** Permissions stripped to `0`.\" : \"\" }}",
+                "color": "#E74C3C",
+                "title": "Jellyfin Account Disabled"
+              }
+            ]
+          }
+        },
+        "id": "36488c09-3108-46fa-8c2f-ec6792584f88",
+        "name": "Log Jellyfin Disabled in #logs",
+        "type": "n8n-nodes-base.discord",
+        "typeVersion": 2,
+        "position": [
+          3440,
+          48
+        ],
+        "webhookId": "5e205240-5442-4b17-9db1-6a1d339b8d35",
+        "credentials": {
+          "discordBotApi": {
+            "id": "iM3mTaBTE7ulCF38",
+            "name": "[Personal] HomeTheater"
+          }
+        },
+        "onError": "continueRegularOutput"
+      },
+      {
+        "parameters": {
+          "content": "## HomeTheater - Member Reconciliation\n\nRuns every 15 minutes (and manually). Compares `HomeTheater - Member Links` (`zkpFil6PrSJ1GDaw`) against Discord, Jellyfin, and (best-effort) Seerr.\n\n- Requires **Server Members Intent** in Discord Developer Portal > Bot.\n- Optional Seerr sync uses `seerr_api_key` in `[Personal] HomeTheater Secrets` and no-ops cleanly if unset or unreachable.\n- Skips `protected: true`, Jellyfin admins, and Seerr admins (`id === 1` or `permissions & 2`).\n- Aborts and triggers `HomeTheater - Error Notifier` (`#server-updates`) if Jellyfin `/Users` or Discord guild members fail.",
+          "height": 224,
+          "width": 1120,
+          "color": 4
+        },
+        "id": "5afa2b16-7a66-4d8d-8b6f-5f8231a747e9",
+        "name": "Sticky Note 4a8100ee",
+        "type": "n8n-nodes-base.stickyNote",
+        "typeVersion": 1,
+        "position": [
+          288,
+          912
+        ]
+      },
+      {
+        "parameters": {},
+        "id": "c31cd596-0332-4081-9b48-c3e7aa3f91af",
+        "name": "Secrets (Global Constants)",
+        "type": "n8n-nodes-globals.globalConstants",
+        "typeVersion": 1,
+        "position": [
+          528,
+          1168
+        ],
+        "executeOnce": true,
+        "credentials": {
+          "globalConstantsApi": {
+            "id": "QOV70o33lYjgvjiO",
+            "name": "[Personal] HomeTheater Secrets"
+          }
+        }
+      },
+      {
+        "parameters": {
+          "conditions": {
+            "combinator": "and",
+            "conditions": [
+              {
+                "leftValue": "={{ Boolean(($(\"Configuration\").first().json.seerrUrl || \"\").trim() && ($(\"Secrets (Global Constants)\").first().json.constants?.seerr_api_key || $(\"Secrets (Global Constants)\").first().json.seerr_api_key || \"\").trim()) }}",
+                "operator": {
+                  "operation": "true",
+                  "singleValue": true,
+                  "type": "boolean"
+                },
+                "rightValue": true
+              }
+            ],
+            "options": {
+              "caseSensitive": true,
+              "leftValue": "",
+              "typeValidation": "strict",
+              "version": 1
+            }
+          },
+          "options": {}
+        },
+        "id": "fc19a714-a697-46a0-88df-c36675748476",
+        "name": "Has Seerr Config?",
+        "type": "n8n-nodes-base.if",
+        "typeVersion": 2.4,
+        "position": [
+          1648,
+          1168
+        ],
+        "executeOnce": true
+      },
+      {
+        "parameters": {
+          "url": "={{ $(\"Configuration\").first().json.seerrUrl.replace(/\\/+$/, \"\") }}/api/v1/user?take=500&skip=0",
+          "sendHeaders": true,
+          "headerParameters": {
+            "parameters": [
+              {
+                "name": "X-Api-Key",
+                "value": "={{ ($(\"Secrets (Global Constants)\").first().json.constants?.seerr_api_key || $(\"Secrets (Global Constants)\").first().json.seerr_api_key || \"\").trim() }}"
+              }
+            ]
+          },
+          "options": {
+            "response": {
+              "response": {
+                "fullResponse": true,
+                "neverError": true,
+                "responseFormat": "json"
+              }
+            }
+          }
+        },
+        "id": "09ec52bc-9d21-4887-a372-c72af0d1f2a6",
+        "name": "Fetch Seerr Users",
+        "type": "n8n-nodes-base.httpRequest",
+        "typeVersion": 4.5,
+        "position": [
+          1872,
+          1088
+        ],
+        "executeOnce": true,
+        "onError": "continueRegularOutput"
+      },
+      {
+        "parameters": {
+          "url": "={{ $(\"Configuration\").first().json.seerrUrl.replace(/\\/+$/, \"\") }}/api/v1/settings/main",
+          "sendHeaders": true,
+          "headerParameters": {
+            "parameters": [
+              {
+                "name": "X-Api-Key",
+                "value": "={{ ($(\"Secrets (Global Constants)\").first().json.constants?.seerr_api_key || $(\"Secrets (Global Constants)\").first().json.seerr_api_key || \"\").trim() }}"
+              }
+            ]
+          },
+          "options": {
+            "response": {
+              "response": {
+                "fullResponse": true,
+                "neverError": true,
+                "responseFormat": "json"
+              }
+            }
+          }
+        },
+        "id": "ec58bc51-83d7-4427-a51b-e34ccfafe1d7",
+        "name": "Fetch Seerr Main Settings",
+        "type": "n8n-nodes-base.httpRequest",
+        "typeVersion": 4.5,
+        "position": [
+          2096,
+          1088
+        ],
+        "executeOnce": true,
+        "onError": "continueRegularOutput"
+      },
+      {
+        "parameters": {
+          "conditions": {
+            "combinator": "and",
+            "conditions": [
+              {
+                "leftValue": "={{ $(\"Route Reconciliation Action\").item.json.shouldRevokeSeerr }}",
+                "operator": {
+                  "operation": "true",
+                  "singleValue": true,
+                  "type": "boolean"
+                },
+                "rightValue": true
+              }
+            ],
+            "options": {
+              "caseSensitive": true,
+              "leftValue": "",
+              "typeValidation": "strict",
+              "version": 1
+            }
+          },
+          "options": {}
+        },
+        "id": "5f2c5da1-e67d-477a-88cc-22e117513e4d",
+        "name": "Should Revoke Seerr (DC)?",
+        "type": "n8n-nodes-base.if",
+        "typeVersion": 2.4,
+        "position": [
+          3216,
+          240
+        ]
+      },
+      {
+        "parameters": {
+          "method": "POST",
+          "url": "={{ $(\"Configuration\").first().json.seerrUrl.replace(/\\/+$/, \"\") }}/api/v1/user/{{ $(\"Route Reconciliation Action\").item.json.seerrUserId }}/settings/permissions",
+          "sendHeaders": true,
+          "headerParameters": {
+            "parameters": [
+              {
+                "name": "X-Api-Key",
+                "value": "={{ ($(\"Secrets (Global Constants)\").first().json.constants?.seerr_api_key || $(\"Secrets (Global Constants)\").first().json.seerr_api_key || \"\").trim() }}"
+              }
+            ]
+          },
+          "sendBody": true,
+          "specifyBody": "json",
+          "jsonBody": "={\"permissions\":0}",
+          "options": {
+            "response": {
+              "response": {
+                "fullResponse": true,
+                "neverError": true,
+                "responseFormat": "json"
+              }
+            }
+          }
+        },
+        "id": "35c6e655-7dec-449e-ae1b-408b29dcb30a",
+        "name": "Revoke Seerr Permissions (DC)",
+        "type": "n8n-nodes-base.httpRequest",
+        "typeVersion": 4.5,
+        "position": [
+          3440,
+          240
+        ],
+        "onError": "continueRegularOutput"
+      },
+      {
+        "parameters": {
+          "conditions": {
+            "combinator": "and",
+            "conditions": [
+              {
+                "leftValue": "={{ $(\"Route Reconciliation Action\").item.json.shouldRevokeSeerr }}",
+                "operator": {
+                  "operation": "true",
+                  "singleValue": true,
+                  "type": "boolean"
+                },
+                "rightValue": true
+              }
+            ],
+            "options": {
+              "caseSensitive": true,
+              "leftValue": "",
+              "typeValidation": "strict",
+              "version": 1
+            }
+          },
+          "options": {}
+        },
+        "id": "4f88ed57-3ca0-4c60-9805-f364b880203d",
+        "name": "Should Revoke Seerr (JF)?",
+        "type": "n8n-nodes-base.if",
+        "typeVersion": 2.4,
+        "position": [
+          3328,
+          1488
+        ]
+      },
+      {
+        "parameters": {
+          "method": "POST",
+          "url": "={{ $(\"Configuration\").first().json.seerrUrl.replace(/\\/+$/, \"\") }}/api/v1/user/{{ $(\"Route Reconciliation Action\").item.json.seerrUserId }}/settings/permissions",
+          "sendHeaders": true,
+          "headerParameters": {
+            "parameters": [
+              {
+                "name": "X-Api-Key",
+                "value": "={{ ($(\"Secrets (Global Constants)\").first().json.constants?.seerr_api_key || $(\"Secrets (Global Constants)\").first().json.seerr_api_key || \"\").trim() }}"
+              }
+            ]
+          },
+          "sendBody": true,
+          "specifyBody": "json",
+          "jsonBody": "={\"permissions\":0}",
+          "options": {
+            "response": {
+              "response": {
+                "fullResponse": true,
+                "neverError": true,
+                "responseFormat": "json"
+              }
+            }
+          }
+        },
+        "id": "fc64b577-40a3-44b5-8240-48f263b56f3d",
+        "name": "Revoke Seerr Permissions (JF)",
+        "type": "n8n-nodes-base.httpRequest",
+        "typeVersion": 4.5,
+        "position": [
+          3552,
+          1488
+        ],
+        "onError": "continueRegularOutput"
+      },
+      {
+        "parameters": {
+          "conditions": {
+            "combinator": "and",
+            "conditions": [
+              {
+                "leftValue": "={{ $(\"Has Watcher to Remove?\").item.json.shouldRevokeSeerr }}",
+                "operator": {
+                  "operation": "true",
+                  "singleValue": true,
+                  "type": "boolean"
+                },
+                "rightValue": true
+              }
+            ],
+            "options": {
+              "caseSensitive": true,
+              "leftValue": "",
+              "typeValidation": "strict",
+              "version": 1
+            }
+          },
+          "options": {}
+        },
+        "id": "178699ec-eed0-449c-9d9c-9d26468ed0cf",
+        "name": "Should Revoke Seerr (Del)?",
+        "type": "n8n-nodes-base.if",
+        "typeVersion": 2.4,
+        "position": [
+          3552,
+          2096
+        ]
+      },
+      {
+        "parameters": {
+          "method": "POST",
+          "url": "={{ $(\"Configuration\").first().json.seerrUrl.replace(/\\/+$/, \"\") }}/api/v1/user/{{ $(\"Has Watcher to Remove?\").item.json.seerrUserId }}/settings/permissions",
+          "sendHeaders": true,
+          "headerParameters": {
+            "parameters": [
+              {
+                "name": "X-Api-Key",
+                "value": "={{ ($(\"Secrets (Global Constants)\").first().json.constants?.seerr_api_key || $(\"Secrets (Global Constants)\").first().json.seerr_api_key || \"\").trim() }}"
+              }
+            ]
+          },
+          "sendBody": true,
+          "specifyBody": "json",
+          "jsonBody": "={\"permissions\":0}",
+          "options": {
+            "response": {
+              "response": {
+                "fullResponse": true,
+                "neverError": true,
+                "responseFormat": "json"
+              }
+            }
+          }
+        },
+        "id": "35838553-fee6-44a9-b034-882266eca3ad",
+        "name": "Revoke Seerr Permissions (Del)",
+        "type": "n8n-nodes-base.httpRequest",
+        "typeVersion": 4.5,
+        "position": [
+          3776,
+          2096
+        ],
+        "onError": "continueRegularOutput"
+      },
+      {
+        "parameters": {
+          "conditions": {
+            "combinator": "and",
+            "conditions": [
+              {
+                "leftValue": "={{ $(\"Route Reconciliation Action\").item.json.shouldRestoreSeerr }}",
+                "operator": {
+                  "operation": "true",
+                  "singleValue": true,
+                  "type": "boolean"
+                },
+                "rightValue": true
+              }
+            ],
+            "options": {
+              "caseSensitive": true,
+              "leftValue": "",
+              "typeValidation": "strict",
+              "version": 1
+            }
+          },
+          "options": {}
+        },
+        "id": "ff13c1a6-d430-4b90-905f-e04f1e97f919",
+        "name": "Should Restore Seerr?",
+        "type": "n8n-nodes-base.if",
+        "typeVersion": 2.4,
+        "position": [
+          3440,
+          880
+        ]
+      },
+      {
+        "parameters": {
+          "method": "POST",
+          "url": "={{ $(\"Configuration\").first().json.seerrUrl.replace(/\\/+$/, \"\") }}/api/v1/user/{{ $(\"Route Reconciliation Action\").item.json.seerrUserId }}/settings/permissions",
+          "sendHeaders": true,
+          "headerParameters": {
+            "parameters": [
+              {
+                "name": "X-Api-Key",
+                "value": "={{ ($(\"Secrets (Global Constants)\").first().json.constants?.seerr_api_key || $(\"Secrets (Global Constants)\").first().json.seerr_api_key || \"\").trim() }}"
+              }
+            ]
+          },
+          "sendBody": true,
+          "specifyBody": "json",
+          "jsonBody": "={{ JSON.stringify({ permissions: $(\"Route Reconciliation Action\").item.json.seerrDefaultPermissions }) }}",
+          "options": {
+            "response": {
+              "response": {
+                "fullResponse": true,
+                "neverError": true,
+                "responseFormat": "json"
+              }
+            }
+          }
+        },
+        "id": "b9bd50c5-b671-4a2b-a88b-e1d640632136",
+        "name": "Restore Seerr Permissions",
+        "type": "n8n-nodes-base.httpRequest",
+        "typeVersion": 4.5,
+        "position": [
+          3664,
+          880
+        ],
+        "onError": "continueRegularOutput"
+      }
+    ],
+    "connections": {
+      "Every 15 Minutes": {
+        "main": [
+          [
+            {
+              "node": "Configuration",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Manual Reconciliation": {
+        "main": [
+          [
+            {
+              "node": "Configuration",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Fetch All Member Links": {
+        "main": [
+          [
+            {
+              "node": "Fetch Jellyfin Users",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Fetch Jellyfin Users": {
+        "main": [
+          [
+            {
+              "node": "Fetch Jellyfin Sessions",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Fetch Jellyfin Sessions": {
+        "main": [
+          [
+            {
+              "node": "Fetch Discord Guild Members",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Compute Reconciliation Actions": {
+        "main": [
+          [
+            {
+              "node": "Route Reconciliation Action",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Route Reconciliation Action": {
+        "main": [
+          [
+            {
+              "node": "Disable Jellyfin User",
+              "type": "main",
+              "index": 0
+            }
+          ],
+          [
+            {
+              "node": "Remove Watcher Role (Disabled)",
+              "type": "main",
+              "index": 0
+            }
+          ],
+          [
+            {
+              "node": "Has Watcher to Remove?",
+              "type": "main",
+              "index": 0
+            }
+          ],
+          [
+            {
+              "node": "Update Link Row",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Disable Jellyfin User": {
+        "main": [
+          [
+            {
+              "node": "Expand Active Sessions",
+              "type": "main",
+              "index": 0
+            },
+            {
+              "node": "Mark Link Disabled (DC)",
+              "type": "main",
+              "index": 0
+            },
+            {
+              "node": "Should Revoke Seerr (DC)?",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Expand Active Sessions": {
+        "main": [
+          [
+            {
+              "node": "Stop Playback Session",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Stop Playback Session": {
+        "main": [
+          [
+            {
+              "node": "Revoke Jellyfin Device",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Remove Watcher Role (Disabled)": {
+        "main": [
+          [
+            {
+              "node": "Mark Link Disabled (JF)",
+              "type": "main",
+              "index": 0
+            },
+            {
+              "node": "Should Revoke Seerr (JF)?",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Mark Link Disabled (JF)": {
+        "main": [
+          [
+            {
+              "node": "Log Watcher Removed in #logs",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Has Watcher to Remove?": {
+        "main": [
+          [
+            {
+              "node": "Remove Watcher Role (Deleted)",
+              "type": "main",
+              "index": 0
+            }
+          ],
+          [
+            {
+              "node": "Delete Deleted-JF Link",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Remove Watcher Role (Deleted)": {
+        "main": [
+          [
+            {
+              "node": "Delete Deleted-JF Link",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Delete Deleted-JF Link": {
+        "main": [
+          [
+            {
+              "node": "Log Deleted Link in #logs",
+              "type": "main",
+              "index": 0
+            },
+            {
+              "node": "Should Revoke Seerr (Del)?",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Update Link Row": {
+        "main": [
+          [
+            {
+              "node": "Should Log Restore?",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Should Log Restore?": {
+        "main": [
+          [
+            {
+              "node": "Log Link Restored in #logs",
+              "type": "main",
+              "index": 0
+            },
+            {
+              "node": "Should Restore Seerr?",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Mark Link Disabled (DC)": {
+        "main": [
+          [
+            {
+              "node": "Log Jellyfin Disabled in #logs",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Configuration": {
+        "main": [
+          [
+            {
+              "node": "Secrets (Global Constants)",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Secrets (Global Constants)": {
+        "main": [
+          [
+            {
+              "node": "Fetch All Member Links",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Fetch Discord Guild Members": {
+        "main": [
+          [
+            {
+              "node": "Has Seerr Config?",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Has Seerr Config?": {
+        "main": [
+          [
+            {
+              "node": "Fetch Seerr Users",
+              "type": "main",
+              "index": 0
+            }
+          ],
+          [
+            {
+              "node": "Compute Reconciliation Actions",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Fetch Seerr Users": {
+        "main": [
+          [
+            {
+              "node": "Fetch Seerr Main Settings",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Fetch Seerr Main Settings": {
+        "main": [
+          [
+            {
+              "node": "Compute Reconciliation Actions",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Should Revoke Seerr (DC)?": {
+        "main": [
+          [
+            {
+              "node": "Revoke Seerr Permissions (DC)",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Should Revoke Seerr (JF)?": {
+        "main": [
+          [
+            {
+              "node": "Revoke Seerr Permissions (JF)",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Should Revoke Seerr (Del)?": {
+        "main": [
+          [
+            {
+              "node": "Revoke Seerr Permissions (Del)",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Should Restore Seerr?": {
+        "main": [
+          [
+            {
+              "node": "Restore Seerr Permissions",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      }
+    },
+    "nodeGroups": [
+      {
+        "id": "bd934c20-c378-4e24-b8a3-521758a2e520",
+        "name": "Load Snapshots & Diff",
+        "nodeIds": [
+          "a4e57c2c-0c5b-42bc-aaee-bb212b540638",
+          "c31cd596-0332-4081-9b48-c3e7aa3f91af",
+          "aa0f297b-a604-4869-8d81-3523f5b71e0e",
+          "035c7d4a-5183-4c69-b368-835cc246b30d",
+          "8be62b78-9a6b-42fa-983b-dca0a937e266",
+          "7722ab23-06a2-4d0c-975e-ee7edb03fc23",
+          "fc19a714-a697-46a0-88df-c36675748476",
+          "09ec52bc-9d21-4887-a372-c72af0d1f2a6",
+          "ec58bc51-83d7-4427-a51b-e34ccfafe1d7",
+          "fa643fea-a9ae-409f-8e92-2a8346270766",
+          "83effbcc-e803-418a-8ed8-176306cbde8c",
+          "5afa2b16-7a66-4d8d-8b6f-5f8231a747e9"
+        ],
+        "description": "Fetches Member Links, Jellyfin users/sessions, Discord guild members, and optional Seerr snapshot, then computes safe diffs."
+      },
+      {
+        "id": "2ed008f8-c8e5-450a-a2ff-8db969408038",
+        "name": "Disable Jellyfin Access",
+        "nodeIds": [
+          "600eb72b-471c-499c-93a9-be1b55ebf77b",
+          "1e4d792a-c6f3-4d7e-8223-92d54ff7a799",
+          "1586a0b1-89e0-4b1f-ae36-6208d6066024",
+          "0f93ed66-949a-4584-9481-4db735980142",
+          "5f2c5da1-e67d-477a-88cc-22e117513e4d",
+          "35c6e655-7dec-449e-ae1b-408b29dcb30a",
+          "89d00e37-1859-4492-8377-c66385c2ab20",
+          "36488c09-3108-46fa-8c2f-ec6792584f88"
+        ],
+        "description": "Disables Jellyfin access, stops/revokes active sessions and devices, strips Seerr permissions, marks disabled, and logs to #logs."
+      },
+      {
+        "id": "dce06c79-e983-41cc-a71d-0ed95657d924",
+        "name": "Remove Watcher (JF Disabled)",
+        "nodeIds": [
+          "4d8a7636-eb89-4a40-8400-2c6c49db8f85",
+          "4f88ed57-3ca0-4c60-9805-f364b880203d",
+          "fc64b577-40a3-44b5-8240-48f263b56f3d",
+          "5b9fdac4-8971-4d9a-aae0-ae47b1183bc3",
+          "00849038-30a6-4e87-95d2-7c49af8535e5"
+        ],
+        "description": "Removes Watcher role when Jellyfin account is disabled, strips Seerr permissions, marks link disabled, and logs to #logs."
+      },
+      {
+        "id": "5cad91d4-dc29-4291-8458-46e2d2109fcc",
+        "name": "Cleanup Deleted Jellyfin",
+        "nodeIds": [
+          "54347ff9-7ac6-46dc-ba36-80b059e4a0a9",
+          "ad98d4c6-a2fe-4672-82c3-d46dff164d06",
+          "07492980-ba58-473e-951f-892ccb45536e",
+          "178699ec-eed0-449c-9d9c-9d26468ed0cf",
+          "35838553-fee6-44a9-b034-882266eca3ad",
+          "887085d1-a398-47a9-be3c-d8095b0a4a59"
+        ],
+        "description": "Removes Watcher role if present, deletes orphaned link row, strips Seerr permissions, and logs to #logs."
+      },
+      {
+        "id": "c7e72c98-57c3-4797-811d-a86e9aacbe56",
+        "name": "Sync & Restore Links",
+        "nodeIds": [
+          "b63355ec-705a-4fd9-ad56-da01157e3f60",
+          "ab274c11-90c3-42ec-910c-3f694e699bfc",
+          "ff13c1a6-d430-4b90-905f-e04f1e97f919",
+          "b9bd50c5-b671-4a2b-a88b-e1d640632136",
+          "09caa48a-dd3f-4a6d-bf54-a741fc6599c0"
+        ],
+        "description": "Refreshes cached names/status, restores Seerr default permissions when eligible, and logs when a previously disabled link becomes active again."
+      }
+    ],
+    "authors": "Chris Tayao",
+    "name": "Version df502f40",
+    "description": "",
+    "autosaved": true,
+    "createdAt": "2026-12-26T05:05:16.428Z",
+    "updatedAt": "2026-12-26T05:05:48.326Z",
+    "workflowPublishHistory": [
+      {
+        "id": 615,
+        "workflowId": "Hd9G995bl5Ml3Buo",
+        "versionId": "df502f40-4131-45d6-999d-9209a98839b0",
+        "event": "activated",
+        "userId": "31577cf9-c53d-4d9d-a3be-a40f8759e408",
+        "createdAt": "2026-12-26T05:05:48.272Z"
+      },
+      {
+        "id": 628,
+        "workflowId": "Hd9G995bl5Ml3Buo",
+        "versionId": "df502f40-4131-45d6-999d-9209a98839b0",
+        "event": "deactivated",
+        "userId": "31577cf9-c53d-4d9d-a3be-a40f8759e408",
+        "createdAt": "2026-12-26T06:27:45.496Z"
+      },
+      {
+        "id": 629,
+        "workflowId": "Hd9G995bl5Ml3Buo",
+        "versionId": "df502f40-4131-45d6-999d-9209a98839b0",
+        "event": "activated",
+        "userId": "31577cf9-c53d-4d9d-a3be-a40f8759e408",
+        "createdAt": "2026-12-26T06:27:45.496Z"
+      },
+      {
+        "id": 636,
+        "workflowId": "Hd9G995bl5Ml3Buo",
+        "versionId": "df502f40-4131-45d6-999d-9209a98839b0",
+        "event": "deactivated",
+        "userId": "31577cf9-c53d-4d9d-a3be-a40f8759e408",
+        "createdAt": "2026-12-26T06:29:08.899Z"
+      },
+      {
+        "id": 637,
+        "workflowId": "Hd9G995bl5Ml3Buo",
+        "versionId": "df502f40-4131-45d6-999d-9209a98839b0",
+        "event": "activated",
+        "userId": "31577cf9-c53d-4d9d-a3be-a40f8759e408",
+        "createdAt": "2026-12-26T06:29:08.899Z"
+      }
+    ]
+  },
+  "parentFolder": {
+    "id": "uJIZyt6YzUC5cTqk",
+    "name": "HomeTheater",
+    "parentFolderId": "uyHY3rqdXA3JHpFC",
+    "createdAt": "2026-12-25T16:54:06.024Z",
+    "updatedAt": "2026-12-25T16:54:06.024Z"
+  }
+}

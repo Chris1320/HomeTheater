@@ -1,0 +1,944 @@
+<!-- @id: 4ade4e9a-352f-439c-85cd-0081a43f2cf4 -->
+
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Thirio Home Theater — Mod Approval Queue</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.14.8/dist/cdn.min.js"></script>
+  <style>
+    [x-cloak] { display: none !important; }
+    body {
+      background:
+        radial-gradient(circle at 12% 10%, rgba(99, 102, 241, 0.12), transparent 36%),
+        radial-gradient(circle at 88% 85%, rgba(16, 185, 129, 0.08), transparent 40%),
+        #090d16;
+    }
+  </style>
+</head>
+<body class="min-h-screen text-slate-100 font-sans antialiased">
+  <div x-data="modApp()" x-init="init()" x-cloak class="max-w-5xl mx-auto px-4 sm:px-6 py-8 space-y-6">
+    <!-- Toast -->
+    <div class="fixed top-4 right-4 z-50 flex flex-col gap-2 max-w-sm">
+      <template x-for="t in toasts" :key="t.id">
+        <div
+          class="px-4 py-3 rounded-xl shadow-xl border text-sm flex items-start justify-between gap-3"
+          :class="t.type === 'error' ? 'bg-red-950/95 border-red-500/40 text-red-100' : (t.type === 'warn' ? 'bg-amber-950/95 border-amber-500/40 text-amber-100' : 'bg-emerald-950/95 border-emerald-500/40 text-emerald-100')"
+        >
+          <span x-text="t.message"></span>
+          <button @click="removeToast(t.id)" class="opacity-70 hover:opacity-100 text-xs font-bold">X</button>
+        </div>
+      </template>
+    </div>
+
+    <!-- Header -->
+    <header class="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-800 pb-5">
+      <div>
+        <h1 class="text-2xl font-bold tracking-tight text-white">Thirio Home Theater</h1>
+        <p class="text-sm text-slate-400 mt-0.5">Moderator Verification &amp; Member Linking</p>
+      </div>
+      <div class="flex flex-wrap items-center gap-2">
+        <span class="px-2.5 py-1 rounded-full text-xs font-semibold bg-amber-500/15 text-amber-300 border border-amber-500/30" x-text="counts().pending + ' pending'"></span>
+        <span class="px-2.5 py-1 rounded-full text-xs font-semibold bg-emerald-500/15 text-emerald-300 border border-emerald-500/30" x-text="counts().approved + ' approved'"></span>
+        <span class="px-2.5 py-1 rounded-full text-xs font-semibold bg-indigo-500/15 text-indigo-300 border border-indigo-400/30" x-text="links.length + ' linked'"></span>
+        <button
+          @click="refreshAll()"
+          :disabled="loading || linksLoading"
+          class="px-3.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-semibold text-white transition disabled:opacity-50"
+        >
+          <span x-text="(loading || linksLoading) ? 'Refreshing...' : 'Refresh'"></span>
+        </button>
+      </div>
+    </header>
+
+    <!-- Primary Section Tabs -->
+    <div class="flex items-center gap-2 border-b border-slate-800/80 pb-3">
+      <button
+        @click="activeSection = 'queue'"
+        class="px-4 py-2 rounded-xl text-sm font-semibold transition"
+        :class="activeSection === 'queue' ? 'bg-indigo-600 text-white shadow-lg shadow-indigo-950/40' : 'text-slate-400 hover:text-white hover:bg-slate-800/70'"
+      >
+        Verification Queue
+      </button>
+      <button
+        @click="activeSection = 'links'"
+        class="px-4 py-2 rounded-xl text-sm font-semibold transition flex items-center gap-2"
+        :class="activeSection === 'links' ? 'bg-indigo-600 text-white shadow-lg shadow-indigo-950/40' : 'text-slate-400 hover:text-white hover:bg-slate-800/70'"
+      >
+        <span>Linked Members</span>
+        <span class="px-1.5 py-0.5 rounded-md text-[11px] bg-slate-950/40" x-text="links.length"></span>
+      </button>
+    </div>
+
+    <!-- VERIFICATION QUEUE SECTION -->
+    <div x-show="activeSection === 'queue'" class="space-y-5">
+      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div class="inline-flex bg-slate-900 border border-slate-800 rounded-xl p-1 gap-1 w-fit">
+          <template x-for="tab in ['pending', 'approved', 'denied', 'all']" :key="tab">
+            <button
+              @click="filterStatus = tab"
+              class="px-3 py-1.5 rounded-lg text-xs font-semibold capitalize transition"
+              :class="filterStatus === tab ? 'bg-indigo-600 text-white' : 'text-slate-400 hover:text-white hover:bg-slate-800'"
+              x-text="tab"
+            ></button>
+          </template>
+        </div>
+        <input
+          type="text"
+          x-model="search"
+          placeholder="Search username, display name, ID, or note..."
+          class="w-full sm:w-80 rounded-xl bg-slate-900 border border-slate-800 px-3.5 py-2 text-sm text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+        />
+      </div>
+
+      <div x-show="loading && requests.length === 0" class="py-16 text-center text-sm text-slate-400">
+        Loading verification requests...
+      </div>
+
+      <div x-show="loadError" class="p-4 rounded-xl bg-red-500/15 border border-red-500/35 text-sm text-red-200" x-text="loadError"></div>
+
+      <div x-show="!loading && !loadError && filteredRequests().length === 0" class="bg-slate-900/60 border border-dashed border-slate-800 rounded-2xl p-12 text-center space-y-1.5">
+        <p class="text-slate-200 font-semibold">No matching requests</p>
+        <p class="text-xs text-slate-500">Switch filters or click Refresh to check for new submissions.</p>
+      </div>
+
+      <div x-show="filteredRequests().length > 0" class="space-y-3">
+        <template x-for="req in filteredRequests()" :key="req.request_uid">
+          <div class="bg-slate-900/85 border border-slate-800 rounded-2xl p-5 shadow-lg flex flex-col gap-4">
+            <div class="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
+              <div class="flex items-start gap-3.5 min-w-0">
+                <template x-if="req.discord_avatar_url">
+                  <img :src="req.discord_avatar_url" alt="Avatar" class="w-12 h-12 rounded-full object-cover border border-slate-700 shrink-0" />
+                </template>
+                <template x-if="!req.discord_avatar_url">
+                  <div class="w-12 h-12 rounded-full bg-indigo-500/20 border border-indigo-400/30 flex items-center justify-center text-indigo-200 font-bold text-sm shrink-0" x-text="initials(req.discord_display_name || req.discord_username)"></div>
+                </template>
+                <div class="min-w-0 space-y-1">
+                  <div class="flex flex-wrap items-center gap-2">
+                    <h2 class="font-bold text-white text-base truncate" x-text="req.discord_display_name || req.discord_username"></h2>
+                    <span class="font-mono text-xs text-indigo-300" x-text="'@' + req.discord_username"></span>
+                    <span
+                      class="px-2 py-0.5 rounded-full text-[11px] font-semibold capitalize border"
+                      :class="statusClass(req.status)"
+                      x-text="req.status"
+                    ></span>
+                  </div>
+                  <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-400">
+                    <span>Discord ID: <span class="font-mono text-slate-300" x-text="req.discord_user_id"></span></span>
+                    <span>Request: <span class="font-mono text-slate-300" x-text="req.request_uid"></span></span>
+                    <span x-text="formatDate(req.createdAt)"></span>
+                  </div>
+                </div>
+              </div>
+
+              <div x-show="req.status === 'pending'" class="flex items-center gap-2 shrink-0">
+                <button
+                  @click="openDenyModal(req)"
+                  :disabled="busyUid === req.request_uid"
+                  class="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-red-900/60 border border-slate-700 hover:border-red-500/40 text-xs font-semibold text-slate-200 hover:text-red-100 transition disabled:opacity-45"
+                >
+                  Deny
+                </button>
+                <button
+                  @click="openApproveModal(req)"
+                  :disabled="busyUid === req.request_uid"
+                  class="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-xs font-semibold text-white transition disabled:opacity-45 shadow-lg shadow-emerald-950/40"
+                >
+                  <span x-text="busyUid === req.request_uid ? 'Provisioning...' : 'Approve & Provision'"></span>
+                </button>
+              </div>
+            </div>
+
+            <div x-show="req.note" class="bg-slate-950/70 border border-slate-800 rounded-xl px-3.5 py-2.5 text-sm text-slate-300">
+              <span class="text-xs uppercase tracking-wide text-slate-500 font-semibold mr-2">Note</span>
+              <span x-text="req.note"></span>
+            </div>
+
+            <div x-show="req.status !== 'pending'" class="border-t border-slate-800 pt-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-400">
+              <span x-show="req.reviewed_by">Reviewed by <strong class="text-slate-200" x-text="req.reviewed_by"></strong></span>
+              <span x-show="req.reviewed_at" x-text="formatDate(req.reviewed_at)"></span>
+              <span x-show="req.jellyfin_user_id">Jellyfin ID: <span class="font-mono text-slate-300" x-text="req.jellyfin_user_id"></span></span>
+              <span x-show="req.review_reason" class="text-amber-300 w-full mt-1" x-text="'Notes: ' + req.review_reason"></span>
+            </div>
+          </div>
+        </template>
+      </div>
+    </div>
+
+    <!-- LINKED MEMBERS SECTION -->
+    <div x-show="activeSection === 'links'" class="space-y-5">
+      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <input
+          type="text"
+          x-model="linkSearch"
+          placeholder="Search Discord or Jellyfin username/ID..."
+          class="w-full sm:w-80 rounded-xl bg-slate-900 border border-slate-800 px-3.5 py-2 text-sm text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+        />
+        <button
+          @click="openLinkModal()"
+          class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-xs font-semibold text-white transition shadow-lg shadow-indigo-950/40 shrink-0"
+        >
+          Link Member
+        </button>
+      </div>
+
+      <div x-show="discordMembersWarning" class="p-3.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-xs text-amber-200 leading-relaxed" x-text="discordMembersWarning"></div>
+
+      <div x-show="linksLoading && links.length === 0" class="py-16 text-center text-sm text-slate-400">
+        Loading linked members...
+      </div>
+
+      <div x-show="linksError" class="p-4 rounded-xl bg-red-500/15 border border-red-500/35 text-sm text-red-200" x-text="linksError"></div>
+
+      <div x-show="!linksLoading && !linksError && filteredLinks().length === 0" class="bg-slate-900/60 border border-dashed border-slate-800 rounded-2xl p-12 text-center space-y-1.5">
+        <p class="text-slate-200 font-semibold">No linked members yet</p>
+        <p class="text-xs text-slate-500">Click Link Member to connect an existing Discord member and Jellyfin account.</p>
+      </div>
+
+      <div x-show="filteredLinks().length > 0" class="space-y-3">
+        <template x-for="lnk in filteredLinks()" :key="lnk.discord_user_id">
+          <div class="bg-slate-900/85 border border-slate-800 rounded-2xl p-5 shadow-lg flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div class="space-y-1.5 min-w-0">
+              <div class="flex flex-wrap items-center gap-2">
+                <h2 class="font-bold text-white text-base truncate" x-text="lnk.discord_display_name || lnk.discord_username"></h2>
+                <span class="font-mono text-xs text-indigo-300" x-text="'@' + lnk.discord_username"></span>
+                <span class="text-slate-500 text-xs">&lt;-&gt;</span>
+                <span class="font-mono text-xs px-2 py-0.5 rounded-md bg-emerald-500/15 text-emerald-300 border border-emerald-500/30" x-text="lnk.jellyfin_username"></span>
+                <span
+                  class="px-2 py-0.5 rounded-full text-[11px] font-semibold border"
+                  :class="isLinkDisabled(lnk) ? 'bg-red-500/15 text-red-300 border-red-500/30' : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'"
+                  x-text="isLinkDisabled(lnk) ? 'Disabled' : 'Active'"
+                ></span>
+                <span x-show="lnk.protected" class="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-amber-500/15 text-amber-300 border border-amber-500/30">Protected</span>
+                <span class="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-slate-800 text-slate-300 border border-slate-700" x-text="formatLinkedVia(lnk.linked_via)"></span>
+              </div>
+              <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-400">
+                <span>Discord ID: <span class="font-mono text-slate-300" x-text="lnk.discord_user_id"></span></span>
+                <span>Jellyfin ID: <span class="font-mono text-slate-300" x-text="lnk.jellyfin_user_id"></span></span>
+                <span x-show="lnk.linked_by">By <strong class="text-slate-300" x-text="lnk.linked_by"></strong></span>
+                <span x-show="lnk.linked_at" x-text="formatDate(lnk.linked_at)"></span>
+              </div>
+            </div>
+
+            <div class="flex items-center gap-2 shrink-0">
+              <button
+                @click="openEditLinkModal(lnk)"
+                :disabled="busyLinkId === lnk.discord_user_id"
+                class="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-indigo-900/60 border border-slate-700 hover:border-indigo-500/40 text-xs font-semibold text-slate-200 hover:text-indigo-100 transition disabled:opacity-45"
+              >
+                Edit
+              </button>
+              <button
+                x-show="!lnk.protected && isLinkDisabled(lnk)"
+                @click="openPurgeModal(lnk)"
+                :disabled="busyLinkId === lnk.discord_user_id"
+                class="px-3.5 py-2 rounded-xl bg-red-700/80 hover:bg-red-600 border border-red-500/50 text-xs font-semibold text-white transition disabled:opacity-45"
+              >
+                Purge Data
+              </button>
+              <button
+                @click="openUnlinkModal(lnk)"
+                :disabled="busyLinkId === lnk.discord_user_id"
+                class="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-red-900/60 border border-slate-700 hover:border-red-500/40 text-xs font-semibold text-slate-200 hover:text-red-100 transition disabled:opacity-45"
+              >
+                <span x-text="busyLinkId === lnk.discord_user_id ? 'Working...' : 'Unlink'"></span>
+              </button>
+            </div>
+          </div>
+        </template>
+      </div>
+    </div>
+
+    <!-- Approve Confirmation Modal -->
+    <div x-show="approveTarget" class="fixed inset-0 z-40 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
+      <div class="bg-slate-900 border border-slate-700 rounded-2xl max-w-md w-full p-6 space-y-4 shadow-2xl">
+        <h3 class="text-lg font-bold text-white">Approve &amp; Provision Account?</h3>
+        <p class="text-sm text-slate-300 leading-relaxed">
+          This will create Jellyfin account <strong class="font-mono text-white" x-text="approveTarget ? approveTarget.discord_username : ''"></strong>, apply library permissions, assign the <strong class="text-indigo-300">Watcher</strong> role, save the 1:1 link, wipe the encrypted password, and mention them in <span class="font-mono text-xs text-slate-200">#welcome</span>.
+        </p>
+        <div class="flex justify-end gap-2 pt-2">
+          <button @click="approveTarget = null" class="px-4 py-2 rounded-xl border border-slate-700 text-sm text-slate-300 hover:bg-slate-800">Cancel</button>
+          <button @click="confirmApprove()" class="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-sm font-semibold text-white">Confirm Approve</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Deny Modal -->
+    <div x-show="denyTarget" class="fixed inset-0 z-40 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
+      <div class="bg-slate-900 border border-slate-700 rounded-2xl max-w-md w-full p-6 space-y-4 shadow-2xl">
+        <h3 class="text-lg font-bold text-white">Deny Verification Request</h3>
+        <p class="text-sm text-slate-300">
+          Deny <strong class="font-mono text-white" x-text="denyTarget ? '@' + denyTarget.discord_username : ''"></strong> and immediately wipe their encrypted password?
+        </p>
+        <div class="space-y-1.5">
+          <label class="text-xs font-semibold uppercase tracking-wide text-slate-400">Reason (Optional, logged in #logs)</label>
+          <input
+            type="text"
+            x-model="denyReason"
+            maxlength="300"
+            placeholder="e.g. Unrecognized user, duplicate request..."
+            class="w-full rounded-xl bg-slate-950 border border-slate-700 px-3.5 py-2 text-sm text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-red-500"
+          />
+        </div>
+        <div class="flex justify-end gap-2 pt-2">
+          <button @click="denyTarget = null" class="px-4 py-2 rounded-xl border border-slate-700 text-sm text-slate-300 hover:bg-slate-800">Cancel</button>
+          <button @click="confirmDeny()" class="px-4 py-2 rounded-xl bg-red-600 hover:bg-red-500 text-sm font-semibold text-white">Confirm Deny</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Link Member Modal -->
+    <div x-show="showLinkModal" class="fixed inset-0 z-40 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
+      <div class="bg-slate-900 border border-slate-700 rounded-2xl max-w-lg w-full p-6 space-y-4 shadow-2xl">
+        <div class="space-y-1">
+          <h3 class="text-lg font-bold text-white">Manually Link Discord &lt;-&gt; Jellyfin</h3>
+          <p class="text-xs text-slate-400">Strict 1:1 link. Neither account can already be linked to someone else. Linking assigns the Watcher role.</p>
+        </div>
+
+        <div x-show="discordMembersWarning" class="p-3 rounded-lg bg-amber-500/10 border border-amber-500/30 text-xs text-amber-200 leading-relaxed" x-text="discordMembersWarning"></div>
+
+        <div class="space-y-1.5">
+          <div class="flex items-center justify-between">
+            <label class="text-xs font-semibold uppercase tracking-wide text-slate-300">Discord Member</label>
+            <button
+              x-show="discordMembers.length > 0"
+              type="button"
+              @click="useManualDiscordId = !useManualDiscordId"
+              class="text-xs text-indigo-300 hover:text-indigo-200"
+              x-text="useManualDiscordId ? 'Use dropdown' : 'Enter ID manually'"
+            ></button>
+          </div>
+          <template x-if="!useManualDiscordId && discordMembers.length > 0">
+            <div class="space-y-1.5">
+              <input
+                type="text"
+                x-model="dcFilter"
+                placeholder="Filter Discord members..."
+                class="w-full rounded-xl bg-slate-950 border border-slate-800 px-3 py-1.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+              />
+              <select
+                x-model="newLinkDiscordId"
+                class="w-full rounded-xl bg-slate-950 border border-slate-700 px-3 py-2 text-sm text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
+              >
+                <option value="">Select an unlinked Discord member...</option>
+                <template x-for="m in unlinkedDiscordMembers()" :key="m.id">
+                  <option :value="m.id" x-text="m.displayName + ' (@' + m.username + ') - ' + m.id"></option>
+                </template>
+              </select>
+            </div>
+          </template>
+          <template x-if="useManualDiscordId || discordMembers.length === 0">
+            <input
+              type="text"
+              x-model="newLinkDiscordId"
+              placeholder="Numeric Discord User ID (e.g. 916943004810498068)"
+              class="w-full rounded-xl bg-slate-950 border border-slate-700 px-3.5 py-2 text-sm font-mono text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+            />
+          </template>
+        </div>
+
+        <div class="space-y-1.5">
+          <label class="text-xs font-semibold uppercase tracking-wide text-slate-300">Jellyfin Account</label>
+          <input
+            type="text"
+            x-model="jfFilter"
+            placeholder="Filter Jellyfin accounts..."
+            class="w-full rounded-xl bg-slate-950 border border-slate-800 px-3 py-1.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+          />
+          <select
+            x-model="newLinkJellyfinId"
+            @change="onJellyfinSelect()"
+            class="w-full rounded-xl bg-slate-950 border border-slate-700 px-3 py-2 text-sm text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
+          >
+            <option value="">Select an unlinked Jellyfin account...</option>
+            <template x-for="u in unlinkedJellyfinUsers()" :key="u.id">
+              <option :value="u.id" x-text="u.name + (u.isAdmin ? ' (Admin)' : '') + (u.isDisabled ? ' (Disabled)' : '')"></option>
+            </template>
+          </select>
+        </div>
+
+        <div class="space-y-2">
+          <label class="flex items-center gap-2.5 text-xs text-slate-300 cursor-pointer select-none">
+            <input type="checkbox" x-model="newLinkProtected" class="rounded bg-slate-950 border-slate-600 text-indigo-500 focus:ring-indigo-500" />
+            <span>Mark as <strong class="text-amber-300">Protected</strong> (auto-checked for Jellyfin admins)</span>
+          </label>
+          <label class="flex items-center gap-2.5 text-xs text-slate-300 cursor-pointer select-none">
+            <input type="checkbox" x-model="newLinkAnnounceWelcome" class="rounded bg-slate-950 border-slate-600 text-indigo-500 focus:ring-indigo-500" />
+            <span>Announce in <span class="font-mono text-slate-200">#welcome</span> (Watcher role is always assigned)</span>
+          </label>
+        </div>
+
+        <div class="flex justify-end gap-2 pt-2">
+          <button @click="showLinkModal = false" class="px-4 py-2 rounded-xl border border-slate-700 text-sm text-slate-300 hover:bg-slate-800">Cancel</button>
+          <button
+            @click="submitManualLink()"
+            :disabled="savingLink || !newLinkDiscordId.trim() || !newLinkJellyfinId"
+            class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-45 text-sm font-semibold text-white"
+          >
+            <span x-text="savingLink ? 'Linking...' : 'Save Link'"></span>
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Edit Member Link Modal -->
+    <div x-show="editLinkTarget" class="fixed inset-0 z-40 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
+      <div class="bg-slate-900 border border-slate-700 rounded-2xl max-w-md w-full p-6 space-y-4 shadow-2xl">
+        <div class="space-y-1">
+          <h3 class="text-lg font-bold text-white">Edit Member Link</h3>
+          <p class="text-xs text-slate-400">
+            <strong class="font-mono text-indigo-300" x-text="editLinkTarget ? '@' + editLinkTarget.discord_username : ''"></strong>
+            <span class="mx-1 text-slate-500">&lt;-&gt;</span>
+            <strong class="font-mono text-emerald-300" x-text="editLinkTarget ? editLinkTarget.jellyfin_username : ''"></strong>
+          </p>
+        </div>
+
+        <div class="space-y-2 p-3.5 rounded-xl bg-slate-950/70 border border-slate-800">
+          <label class="flex items-start gap-2.5 text-xs text-slate-200 select-none" :class="isLinkJellyfinAdmin(editLinkTarget) ? 'opacity-70 cursor-not-allowed' : 'cursor-pointer'">
+            <input
+              type="checkbox"
+              x-model="editLinkProtected"
+              :disabled="isLinkJellyfinAdmin(editLinkTarget)"
+              class="mt-0.5 rounded bg-slate-950 border-slate-600 text-amber-500 focus:ring-amber-500 disabled:opacity-60"
+            />
+            <span>Mark as <strong class="text-amber-300">Protected</strong> (exempt from reconciliation disable/role removal and Purge Data)</span>
+          </label>
+          <p x-show="isLinkJellyfinAdmin(editLinkTarget)" class="text-[11px] text-amber-300/90 pl-6">
+            Jellyfin administrators must remain protected.
+          </p>
+        </div>
+
+        <div class="flex justify-end gap-2 pt-2">
+          <button @click="editLinkTarget = null" class="px-4 py-2 rounded-xl border border-slate-700 text-sm text-slate-300 hover:bg-slate-800">Cancel</button>
+          <button
+            @click="submitEditLink()"
+            :disabled="savingEditLink || isLinkJellyfinAdmin(editLinkTarget)"
+            class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-45 text-sm font-semibold text-white"
+          >
+            <span x-text="savingEditLink ? 'Saving...' : 'Save Changes'"></span>
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Unlink Confirmation Modal -->
+    <div x-show="unlinkTarget" class="fixed inset-0 z-40 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
+      <div class="bg-slate-900 border border-slate-700 rounded-2xl max-w-md w-full p-6 space-y-4 shadow-2xl">
+        <h3 class="text-lg font-bold text-white">Unlink Account?</h3>
+        <p class="text-sm text-slate-300 leading-relaxed">
+          Remove the link between <strong class="font-mono text-white" x-text="unlinkTarget ? '@' + unlinkTarget.discord_username : ''"></strong> and Jellyfin user <strong class="font-mono text-indigo-300" x-text="unlinkTarget ? unlinkTarget.jellyfin_username : ''"></strong>? This does not delete the Jellyfin account or remove their Discord role.
+        </p>
+        <div class="flex justify-end gap-2 pt-2">
+          <button @click="unlinkTarget = null" class="px-4 py-2 rounded-xl border border-slate-700 text-sm text-slate-300 hover:bg-slate-800">Cancel</button>
+          <button @click="confirmUnlink()" class="px-4 py-2 rounded-xl bg-red-600 hover:bg-red-500 text-sm font-semibold text-white">Confirm Unlink</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Purge Disabled Account Modal -->
+    <div x-show="purgeTarget" class="fixed inset-0 z-40 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
+      <div class="bg-slate-900 border border-red-500/40 rounded-2xl max-w-md w-full p-6 space-y-4 shadow-2xl">
+        <h3 class="text-lg font-bold text-red-200">Purge Disabled Account</h3>
+        <p class="text-sm text-slate-300 leading-relaxed">
+          This permanently removes the <span class="font-mono text-xs text-slate-200">Member Links</span> row for <strong class="font-mono text-white" x-text="purgeTarget ? '@' + purgeTarget.discord_username : ''"></strong> and any selected data below. This cannot be undone.
+        </p>
+
+        <div class="space-y-2.5 p-3.5 rounded-xl bg-slate-950/70 border border-slate-800">
+          <label class="flex items-start gap-2.5 text-xs text-slate-200 cursor-pointer select-none">
+            <input type="checkbox" x-model="purgeDeleteJellyfin" class="mt-0.5 rounded bg-slate-950 border-slate-600 text-red-500 focus:ring-red-500" />
+            <span>Delete Jellyfin user account (<strong class="font-mono" x-text="purgeTarget ? purgeTarget.jellyfin_username : ''"></strong>) and its watch history</span>
+          </label>
+          <label class="flex items-start gap-2.5 text-xs text-slate-200 cursor-pointer select-none">
+            <input type="checkbox" x-model="purgeDeleteSeerr" class="mt-0.5 rounded bg-slate-950 border-slate-600 text-red-500 focus:ring-red-500" />
+            <span>Delete Seerr user account and request history (if present)</span>
+          </label>
+          <label class="flex items-start gap-2.5 text-xs text-slate-200 cursor-pointer select-none">
+            <input type="checkbox" x-model="purgeDeleteRequests" class="mt-0.5 rounded bg-slate-950 border-slate-600 text-red-500 focus:ring-red-500" />
+            <span>Delete past rows in <span class="font-mono">Verification Requests</span></span>
+          </label>
+        </div>
+
+        <div class="space-y-1.5">
+          <label class="text-xs text-slate-300">
+            Type <strong class="font-mono text-white" x-text="purgeTarget ? purgeTarget.discord_username : ''"></strong> to confirm:
+          </label>
+          <input
+            type="text"
+            x-model="purgeConfirm"
+            autocomplete="off"
+            placeholder="Enter username to confirm"
+            class="w-full rounded-xl bg-slate-950 border border-slate-700 px-3.5 py-2 text-sm font-mono text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-red-500"
+          />
+        </div>
+
+        <div class="flex justify-end gap-2 pt-2">
+          <button @click="purgeTarget = null" class="px-4 py-2 rounded-xl border border-slate-700 text-sm text-slate-300 hover:bg-slate-800">Cancel</button>
+          <button
+            @click="confirmPurge()"
+            :disabled="!canConfirmPurge()"
+            class="px-4 py-2 rounded-xl bg-red-600 hover:bg-red-500 disabled:opacity-45 disabled:cursor-not-allowed text-sm font-semibold text-white"
+          >
+            Confirm Purge
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    function modApp() {
+      return {
+        apiPrefix: '/webhook',
+        modToken: '__MOD_TOKEN__',
+        activeSection: 'queue',
+        requests: [],
+        loading: false,
+        loadError: '',
+        filterStatus: 'pending',
+        search: '',
+        busyUid: '',
+        approveTarget: null,
+        denyTarget: null,
+        denyReason: '',
+        links: [],
+        jellyfinUsers: [],
+        discordMembers: [],
+        discordMembersWarning: '',
+        linksLoading: false,
+        linksError: '',
+        linkSearch: '',
+        busyLinkId: '',
+        showLinkModal: false,
+        useManualDiscordId: false,
+        dcFilter: '',
+        jfFilter: '',
+        newLinkDiscordId: '',
+        newLinkJellyfinId: '',
+        newLinkProtected: false,
+        newLinkAnnounceWelcome: true,
+        savingLink: false,
+        editLinkTarget: null,
+        editLinkProtected: false,
+        savingEditLink: false,
+        unlinkTarget: null,
+        purgeTarget: null,
+        purgeDeleteJellyfin: true,
+        purgeDeleteSeerr: true,
+        purgeDeleteRequests: true,
+        purgeConfirm: '',
+        toasts: [],
+        toastSeq: 1,
+
+        init() {
+          const match = window.location.pathname.match(/^(.*\/webhook(?:-test)?)\//);
+          this.apiPrefix = match ? match[1] : '/webhook';
+          this.refreshAll();
+        },
+
+        refreshAll() {
+          this.loadRequests();
+          this.loadLinks();
+        },
+
+        toast(message, type) {
+          const id = this.toastSeq++;
+          this.toasts.push({ id, message, type: type || 'ok' });
+          setTimeout(() => this.removeToast(id), 6000);
+        },
+
+        removeToast(id) {
+          this.toasts = this.toasts.filter((t) => t.id !== id);
+        },
+
+        initials(name) {
+          return String(name || '?').trim().slice(0, 2).toUpperCase();
+        },
+
+        statusClass(st) {
+          if (st === 'approved') return 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30';
+          if (st === 'denied') return 'bg-red-500/15 text-red-300 border-red-500/30';
+          return 'bg-amber-500/15 text-amber-300 border-amber-500/30';
+        },
+
+        isLinkDisabled(lnk) {
+          if (!lnk) return false;
+          if (String(lnk.status || '').toLowerCase() === 'disabled') return true;
+          const jf = this.jellyfinUsers.find(
+            (u) => String(u.id || '').toLowerCase() === String(lnk.jellyfin_user_id || '').toLowerCase()
+          );
+          return Boolean(jf && jf.isDisabled);
+        },
+
+        isLinkJellyfinAdmin(lnk) {
+          if (!lnk) return false;
+          const jf = this.jellyfinUsers.find(
+            (u) => String(u.id || '').toLowerCase() === String(lnk.jellyfin_user_id || '').toLowerCase()
+          );
+          return Boolean(jf && jf.isAdmin);
+        },
+
+        formatLinkedVia(via) {
+          if (via === 'approval') return 'Approval';
+          if (via === 'self_link') return 'Self-link';
+          if (via === 'mod_manual') return 'Manual';
+          return via || 'Linked';
+        },
+
+        formatDate(iso) {
+          if (!iso) return '—';
+          const d = new Date(iso);
+          if (isNaN(d.getTime())) return String(iso);
+          return d.toLocaleString(undefined, { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' });
+        },
+
+        counts() {
+          const c = { pending: 0, approved: 0, denied: 0 };
+          for (const r of this.requests) {
+            if (r.status === 'approved') c.approved++;
+            else if (r.status === 'denied') c.denied++;
+            else c.pending++;
+          }
+          return c;
+        },
+
+        filteredRequests() {
+          const q = this.search.trim().toLowerCase();
+          return this.requests.filter((r) => {
+            if (this.filterStatus !== 'all' && r.status !== this.filterStatus) return false;
+            if (!q) return true;
+            return (
+              String(r.discord_username || '').toLowerCase().includes(q) ||
+              String(r.discord_display_name || '').toLowerCase().includes(q) ||
+              String(r.discord_user_id || '').toLowerCase().includes(q) ||
+              String(r.request_uid || '').toLowerCase().includes(q) ||
+              String(r.note || '').toLowerCase().includes(q)
+            );
+          });
+        },
+
+        filteredLinks() {
+          const q = this.linkSearch.trim().toLowerCase();
+          return this.links.filter((l) => {
+            if (!q) return true;
+            return (
+              String(l.discord_username || '').toLowerCase().includes(q) ||
+              String(l.discord_display_name || '').toLowerCase().includes(q) ||
+              String(l.discord_user_id || '').toLowerCase().includes(q) ||
+              String(l.jellyfin_username || '').toLowerCase().includes(q) ||
+              String(l.jellyfin_user_id || '').toLowerCase().includes(q)
+            );
+          });
+        },
+
+        unlinkedDiscordMembers() {
+          const q = this.dcFilter.trim().toLowerCase();
+          return this.discordMembers.filter((m) => {
+            if (m.linked) return false;
+            if (!q) return true;
+            return (
+              m.displayName.toLowerCase().includes(q) ||
+              m.username.toLowerCase().includes(q) ||
+              m.id.includes(q)
+            );
+          });
+        },
+
+        unlinkedJellyfinUsers() {
+          const q = this.jfFilter.trim().toLowerCase();
+          return this.jellyfinUsers.filter((u) => {
+            if (u.linked) return false;
+            if (!q) return true;
+            return u.name.toLowerCase().includes(q) || u.id.toLowerCase().includes(q);
+          });
+        },
+
+        onJellyfinSelect() {
+          const hit = this.jellyfinUsers.find((u) => u.id === this.newLinkJellyfinId);
+          if (hit && hit.isAdmin) this.newLinkProtected = true;
+        },
+
+        async loadRequests() {
+          this.loading = true;
+          this.loadError = '';
+          try {
+            const res = await fetch(this.apiPrefix + '/32b744ea-d870-4924-a3ce-69d42fe899cb', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ modToken: this.modToken }),
+              cache: 'no-store'
+            });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok || !data.ok) {
+              if (!res.ok && res.status === 401) {
+                this.loadError = data.error || 'Session expired. Reload the page to sign in again.';
+              } else {
+                this.loadError = data.error || 'Failed to load requests (' + res.status + ').';
+              }
+              return;
+            }
+            this.requests = Array.isArray(data.requests) ? data.requests : [];
+          } catch (e) {
+            this.loadError = 'Network error loading requests.';
+          } finally {
+            this.loading = false;
+          }
+        },
+
+        async loadLinks() {
+          this.linksLoading = true;
+          this.linksError = '';
+          try {
+            const res = await fetch(this.apiPrefix + '/5e9b2d41-6a7c-4f18-9d03-2c8e4a17b5f9', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ modToken: this.modToken }),
+              cache: 'no-store'
+            });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok || !data.ok) {
+              if (!res.ok && res.status === 401) {
+                this.linksError = data.error || 'Session expired. Reload the page to sign in again.';
+              } else {
+                this.linksError = data.error || 'Failed to load linked members (' + res.status + ').';
+              }
+              return;
+            }
+            this.links = Array.isArray(data.links) ? data.links : [];
+            this.jellyfinUsers = Array.isArray(data.jellyfinUsers) ? data.jellyfinUsers : [];
+            this.discordMembers = Array.isArray(data.discordMembers) ? data.discordMembers : [];
+            this.discordMembersWarning = String(data.discordMembersWarning || '');
+          } catch (e) {
+            this.linksError = 'Network error loading linked members.';
+          } finally {
+            this.linksLoading = false;
+          }
+        },
+
+        openApproveModal(req) {
+          this.approveTarget = req;
+        },
+
+        openDenyModal(req) {
+          this.denyTarget = req;
+          this.denyReason = '';
+        },
+
+        openLinkModal() {
+          this.dcFilter = '';
+          this.jfFilter = '';
+          this.newLinkDiscordId = '';
+          this.newLinkJellyfinId = '';
+          this.newLinkProtected = false;
+          this.newLinkAnnounceWelcome = true;
+          this.useManualDiscordId = this.discordMembers.length === 0;
+          this.showLinkModal = true;
+        },
+
+        openEditLinkModal(lnk) {
+          this.editLinkTarget = lnk;
+          this.editLinkProtected = Boolean(lnk.protected || this.isLinkJellyfinAdmin(lnk));
+        },
+
+        openUnlinkModal(lnk) {
+          this.unlinkTarget = lnk;
+        },
+
+        openPurgeModal(lnk) {
+          this.purgeTarget = lnk;
+          this.purgeDeleteJellyfin = true;
+          this.purgeDeleteSeerr = true;
+          this.purgeDeleteRequests = true;
+          this.purgeConfirm = '';
+        },
+
+        canConfirmPurge() {
+          if (!this.purgeTarget) return false;
+          return this.purgeConfirm.trim().toLowerCase() === String(this.purgeTarget.discord_username || '').trim().toLowerCase();
+        },
+
+        async confirmApprove() {
+          const target = this.approveTarget;
+          if (!target) return;
+          this.approveTarget = null;
+          await this.sendDecision(target.request_uid, 'approve', '');
+        },
+
+        async confirmDeny() {
+          const target = this.denyTarget;
+          if (!target) return;
+          const reason = this.denyReason.trim();
+          this.denyTarget = null;
+          await this.sendDecision(target.request_uid, 'deny', reason);
+        },
+
+        async sendDecision(requestUid, action, reason) {
+          this.busyUid = requestUid;
+          try {
+            const res = await fetch(this.apiPrefix + '/3d38a0e4-1ecc-47ba-babb-627ebec72ee7', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ modToken: this.modToken, requestUid, action, reason })
+            });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok || !data.ok) {
+              if (!res.ok && res.status === 401) {
+                this.toast(data.error || 'Session expired. Reload the page to sign in again.', 'error');
+              } else {
+                this.toast(data.error || 'Action failed (' + res.status + ').', 'error');
+              }
+              return;
+            }
+            if (Array.isArray(data.warnings) && data.warnings.length > 0) {
+              this.toast('Approved with warnings: ' + data.warnings.join(' | '), 'warn');
+            } else {
+              this.toast(action === 'approve' ? 'Account provisioned, linked, and Watcher role assigned.' : 'Request denied and password wiped.', 'ok');
+            }
+            this.refreshAll();
+          } catch (e) {
+            this.toast('Network error sending decision.', 'error');
+          } finally {
+            this.busyUid = '';
+          }
+        },
+
+        async submitManualLink() {
+          const discordUserId = this.newLinkDiscordId.trim();
+          const jellyfinUserId = this.newLinkJellyfinId;
+          if (!discordUserId || !jellyfinUserId) return;
+          this.savingLink = true;
+          try {
+            const res = await fetch(this.apiPrefix + '/8a3d6f20-4c1b-4e92-b7a5-1d9e3c68f2a4', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                modToken: this.modToken,
+                action: 'link',
+                discordUserId,
+                jellyfinUserId,
+                protected: this.newLinkProtected,
+                announceWelcome: this.newLinkAnnounceWelcome
+              })
+            });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok || !data.ok) {
+              this.toast(data.error || 'Failed to link member (' + res.status + ').', 'error');
+              return;
+            }
+            this.showLinkModal = false;
+            if (Array.isArray(data.warnings) && data.warnings.length > 0) {
+              this.toast('Linked with warnings: ' + data.warnings.join(' | '), 'warn');
+            } else {
+              this.toast('Linked ' + (data.jellyfinUsername || '') + ' and assigned Watcher role.', 'ok');
+            }
+            await this.loadLinks();
+          } catch (e) {
+            this.toast('Network error saving link.', 'error');
+          } finally {
+            this.savingLink = false;
+          }
+        },
+
+        async submitEditLink() {
+          const target = this.editLinkTarget;
+          if (!target) return;
+          this.savingEditLink = true;
+          this.busyLinkId = target.discord_user_id;
+          try {
+            const res = await fetch(this.apiPrefix + '/8a3d6f20-4c1b-4e92-b7a5-1d9e3c68f2a4', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                modToken: this.modToken,
+                action: 'set_protected',
+                discordUserId: target.discord_user_id,
+                protected: Boolean(this.editLinkProtected)
+              })
+            });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok || !data.ok) {
+              this.toast(data.error || 'Failed to update member link (' + res.status + ').', 'error');
+              return;
+            }
+            this.editLinkTarget = null;
+            this.toast('Updated @' + target.discord_username + ' (Protected: ' + (data.protected ? 'Yes' : 'No') + ').', 'ok');
+            await this.loadLinks();
+          } catch (e) {
+            this.toast('Network error updating member link.', 'error');
+          } finally {
+            this.savingEditLink = false;
+            this.busyLinkId = '';
+          }
+        },
+
+        async confirmUnlink() {
+          const target = this.unlinkTarget;
+          if (!target) return;
+          this.unlinkTarget = null;
+          this.busyLinkId = target.discord_user_id;
+          try {
+            const res = await fetch(this.apiPrefix + '/8a3d6f20-4c1b-4e92-b7a5-1d9e3c68f2a4', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                modToken: this.modToken,
+                action: 'unlink',
+                discordUserId: target.discord_user_id
+              })
+            });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok || !data.ok) {
+              this.toast(data.error || 'Failed to unlink member (' + res.status + ').', 'error');
+              return;
+            }
+            this.toast('Unlinked @' + target.discord_username + '.', 'ok');
+            await this.loadLinks();
+          } catch (e) {
+            this.toast('Network error unlinking member.', 'error');
+          } finally {
+            this.busyLinkId = '';
+          }
+        },
+
+        async confirmPurge() {
+          if (!this.canConfirmPurge()) return;
+          const target = this.purgeTarget;
+          const confirmUsername = this.purgeConfirm.trim();
+          const deleteJellyfin = this.purgeDeleteJellyfin;
+          const deleteSeerr = this.purgeDeleteSeerr;
+          const deleteRequests = this.purgeDeleteRequests;
+          this.purgeTarget = null;
+          this.busyLinkId = target.discord_user_id;
+          try {
+            const res = await fetch(this.apiPrefix + '/8a3d6f20-4c1b-4e92-b7a5-1d9e3c68f2a4', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                modToken: this.modToken,
+                action: 'purge',
+                discordUserId: target.discord_user_id,
+                confirmUsername,
+                deleteJellyfin,
+                deleteSeerr,
+                deleteRequests
+              })
+            });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok || !data.ok) {
+              this.toast(data.error || 'Failed to purge account (' + res.status + ').', 'error');
+              return;
+            }
+            this.toast('Purged disabled account @' + target.discord_username + '.', 'ok');
+            this.refreshAll();
+          } catch (e) {
+            this.toast('Network error purging account.', 'error');
+          } finally {
+            this.busyLinkId = '';
+          }
+        }
+      };
+    }
+  </script>
+</body>
+</html>

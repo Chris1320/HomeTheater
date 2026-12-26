@@ -1,0 +1,517 @@
+{
+  "id": "lsnj13ecrmOi5Mgx",
+  "name": "HomeTheater - Error Notifier",
+  "description": "Error handler for Thirio Home Theater workflows that posts formatted failure alerts to behind-the-scenes > #server-updates via Discord webhook.",
+  "active": true,
+  "activeVersionId": "66fb9fe3-62ac-4fa9-b08a-8b964784aed0",
+  "createdAt": "2026-12-25T19:29:12.336Z",
+  "updatedAt": "2026-12-26T06:29:07.975Z",
+  "isArchived": false,
+  "versionId": "66fb9fe3-62ac-4fa9-b08a-8b964784aed0",
+  "versionCounter": 7,
+  "sourceWorkflowId": null,
+  "triggerCount": 0,
+  "nodes": [
+    {
+      "id": "d348875f-656b-4c91-b662-83e684cd9ed8",
+      "name": "On Workflow Error",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [
+        240,
+        288
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "e35e174a-e58d-43aa-a20d-bf8184d99418",
+      "name": "Configuration",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.5,
+      "position": [
+        528,
+        288
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "discord-webhook-url",
+              "name": "discordWebhookUrl",
+              "type": "string",
+              "value": "https://discord.com/api/webhooks/1586093793088901140/36VNeRMVzOIkh9e52MSrXwxX8T3NIfiIerBnzhRATVUKFu1WcizPX08RcD2Sb7wfCge2"
+            },
+            {
+              "id": "bot-username",
+              "name": "botUsername",
+              "type": "string",
+              "value": "HomeTheater Error Notifier"
+            },
+            {
+              "id": "n8n-base-url",
+              "name": "n8nBaseUrl",
+              "type": "string",
+              "value": "https://automation.chrisfromnowhere.me"
+            },
+            {
+              "id": "channel-label",
+              "name": "channelLabel",
+              "type": "string",
+              "value": "#server-updates"
+            }
+          ]
+        },
+        "options": {
+          "dotNotation": false
+        }
+      }
+    },
+    {
+      "id": "89afb613-278e-4510-8b4f-a2e2695b7b03",
+      "name": "Build Discord Error Payload",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        752,
+        288
+      ],
+      "parameters": {
+        "jsCode": "const errData = $('On Workflow Error').first()?.json ?? {};\nconst cfg = $('Configuration').first()?.json ?? {};\n\nconst webhookUrl = String(cfg.discordWebhookUrl || '').trim();\nconst username = String(cfg.botUsername || 'HomeTheater Error Notifier').trim() || 'HomeTheater Error Notifier';\nconst baseUrl = String(cfg.n8nBaseUrl || 'https://automation.chrisfromnowhere.me').replace(/\\/+$/, '');\nconst channelLabel = String(cfg.channelLabel || '#server-updates').trim() || '#server-updates';\n\nconst workflowName = String(errData.workflow?.name || 'Unknown Workflow');\nconst workflowId = String(errData.workflow?.id || '');\nconst executionId = errData.execution?.id !== undefined && errData.execution?.id !== null\n  ? String(errData.execution.id)\n  : 'N/A';\nconst executionMode = String(errData.execution?.mode || 'production');\nconst failedNode = String(\n  errData.execution?.lastNodeExecuted ||\n  errData.execution?.error?.node?.name ||\n  'Unknown Node'\n);\n\nconst rawMessage = String(\n  errData.execution?.error?.message ||\n  errData.execution?.error?.description ||\n  'Unknown error occurred'\n);\nconst errorMessage = rawMessage.length > 950\n  ? rawMessage.slice(0, 947) + '...'\n  : rawMessage;\n\nconst rawStack = String(errData.execution?.error?.stack || '').trim();\nconst stackPreview = rawStack\n  ? (rawStack.length > 500 ? rawStack.slice(0, 497) + '...' : rawStack)\n  : '';\n\nconst workflowUrl = workflowId ? baseUrl + '/workflow/' + workflowId : baseUrl;\nconst executionUrl = errData.execution?.url\n  ? String(errData.execution.url)\n  : (workflowId && executionId !== 'N/A'\n      ? baseUrl + '/workflow/' + workflowId + '/executions/' + executionId\n      : workflowUrl);\n\nconst sanitizeCodeBlock = (text) => String(text).replace(/```/g, \"'''\");\n\nconst fields = [\n  {\n    name: 'Workflow',\n    value: workflowId ? '[' + workflowName + '](' + workflowUrl + ')' : workflowName,\n    inline: true\n  },\n  {\n    name: 'Failed Node',\n    value: '`' + failedNode + '`',\n    inline: true\n  },\n  {\n    name: 'Mode',\n    value: executionMode,\n    inline: true\n  },\n  {\n    name: 'Execution ID',\n    value: executionId !== 'N/A' ? '[#' + executionId + '](' + executionUrl + ')' : 'N/A',\n    inline: true\n  },\n  {\n    name: 'Error Message',\n    value: '```\\n' + sanitizeCodeBlock(errorMessage) + '\\n```',\n    inline: false\n  }\n];\n\nif (stackPreview) {\n  fields.push({\n    name: 'Stack Trace',\n    value: '```\\n' + sanitizeCodeBlock(stackPreview) + '\\n```',\n    inline: false\n  });\n}\n\nconst discordPayload = {\n  username,\n  embeds: [\n    {\n      title: 'Workflow Error: ' + workflowName,\n      url: executionUrl,\n      color: 15158332,\n      fields,\n      footer: {\n        text: 'HomeTheater Error Handler | ' + channelLabel\n      },\n      timestamp: new Date().toISOString()\n    }\n  ]\n};\n\nreturn [\n  {\n    json: {\n      webhookUrl,\n      hasWebhookUrl: /^https?:\\/\\/.+/.test(webhookUrl),\n      discordPayload\n    }\n  }\n];"
+      }
+    },
+    {
+      "id": "f9eaabe2-4afc-4296-82a6-5c44bab3b31f",
+      "name": "Has Webhook URL?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.4,
+      "position": [
+        976,
+        288
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 1
+          },
+          "conditions": [
+            {
+              "id": "has-webhook-url",
+              "leftValue": "={{ $json.hasWebhookUrl }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              },
+              "rightValue": true
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "489df59f-22a1-4ca8-b370-7ed092ad0ab7",
+      "name": "Send Discord Alert",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "position": [
+        1200,
+        288
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $json.webhookUrl }}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.discordPayload) }}",
+        "options": {}
+      }
+    },
+    {
+      "id": "b73ba713-4a1a-46e8-9aac-8dd2101a1768",
+      "name": "Sticky Note 5494b2bc",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        448,
+        -96
+      ],
+      "parameters": {
+        "content": "## HomeTheater Error Notifier\n\nPosts formatted workflow failure alerts to `behind-the-scenes > #server-updates`.\n\n- **Configuration**: `discordWebhookUrl`, `botUsername`, `n8nBaseUrl`, `channelLabel`\n- Wired from `HomeTheater - Registration Portal` and `HomeTheater - Mod Approval Dashboard` via Workflow Settings (`errorWorkflow`).\n- Publish this workflow and both HomeTheater workflows after edits.",
+        "height": 224,
+        "width": 880,
+        "color": 4
+      }
+    }
+  ],
+  "connections": {
+    "On Workflow Error": {
+      "main": [
+        [
+          {
+            "node": "Configuration",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Configuration": {
+      "main": [
+        [
+          {
+            "node": "Build Discord Error Payload",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Discord Error Payload": {
+      "main": [
+        [
+          {
+            "node": "Has Webhook URL?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Has Webhook URL?": {
+      "main": [
+        [
+          {
+            "node": "Send Discord Alert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "nodeGroups": [
+    {
+      "id": "98ffad00-ad9e-40cf-a504-60b3a09bb491",
+      "name": "Format & Send Error Alert",
+      "nodeIds": [
+        "e35e174a-e58d-43aa-a20d-bf8184d99418",
+        "89afb613-278e-4510-8b4f-a2e2695b7b03",
+        "f9eaabe2-4afc-4296-82a6-5c44bab3b31f",
+        "489df59f-22a1-4ca8-b370-7ed092ad0ab7"
+      ],
+      "description": "Loads webhook config, formats the failure embed, and posts it to #server-updates."
+    }
+  ],
+  "settings": {
+    "timezone": "Asia/Manila",
+    "executionOrder": "v1",
+    "availableInMCP": true,
+    "binaryMode": "separate"
+  },
+  "staticData": null,
+  "pinData": {},
+  "meta": {
+    "aiBuilderAssisted": true,
+    "builderVariant": "mcp"
+  },
+  "tags": [
+    {
+      "id": "QNewOYzyblVWupXs",
+      "name": "space > personal",
+      "createdAt": "2026-07-04T12:40:53.745Z",
+      "updatedAt": "2026-07-05T09:17:37.110Z"
+    },
+    {
+      "id": "NLOXJYm2cXpkM8kQ",
+      "name": "status > wip",
+      "createdAt": "2026-07-05T09:18:05.655Z",
+      "updatedAt": "2026-07-05T09:18:05.655Z"
+    }
+  ],
+  "shared": [
+    {
+      "role": "workflow:owner",
+      "workflowId": "lsnj13ecrmOi5Mgx",
+      "projectId": "0vZLjwuHZlIEiMPU",
+      "project": {
+        "id": "0vZLjwuHZlIEiMPU",
+        "name": "Chris Tayao <me@chrisfromnowhere.me>",
+        "type": "personal",
+        "icon": null,
+        "description": null,
+        "customTelemetryTags": [],
+        "creatorId": "31577cf9-c53d-4d9d-a3be-a40f8759e408",
+        "createdAt": "2026-07-04T12:10:14.466Z",
+        "updatedAt": "2026-07-04T12:14:46.491Z"
+      },
+      "createdAt": "2026-12-25T19:29:12.336Z",
+      "updatedAt": "2026-12-25T19:29:12.336Z"
+    }
+  ],
+  "activeVersion": {
+    "versionId": "66fb9fe3-62ac-4fa9-b08a-8b964784aed0",
+    "workflowId": "lsnj13ecrmOi5Mgx",
+    "nodes": [
+      {
+        "parameters": {},
+        "id": "d348875f-656b-4c91-b662-83e684cd9ed8",
+        "name": "On Workflow Error",
+        "type": "n8n-nodes-base.errorTrigger",
+        "typeVersion": 1,
+        "position": [
+          240,
+          288
+        ]
+      },
+      {
+        "parameters": {
+          "assignments": {
+            "assignments": [
+              {
+                "id": "discord-webhook-url",
+                "name": "discordWebhookUrl",
+                "type": "string",
+                "value": "https://discord.com/api/webhooks/1586093793088901140/36VNeRMVzOIkh9e52MSrXwxX8T3NIfiIerBnzhRATVUKFu1WcizPX08RcD2Sb7wfCge2"
+              },
+              {
+                "id": "bot-username",
+                "name": "botUsername",
+                "type": "string",
+                "value": "HomeTheater Error Notifier"
+              },
+              {
+                "id": "n8n-base-url",
+                "name": "n8nBaseUrl",
+                "type": "string",
+                "value": "https://automation.chrisfromnowhere.me"
+              },
+              {
+                "id": "channel-label",
+                "name": "channelLabel",
+                "type": "string",
+                "value": "#server-updates"
+              }
+            ]
+          },
+          "options": {
+            "dotNotation": false
+          }
+        },
+        "id": "e35e174a-e58d-43aa-a20d-bf8184d99418",
+        "name": "Configuration",
+        "type": "n8n-nodes-base.set",
+        "typeVersion": 3.5,
+        "position": [
+          528,
+          288
+        ]
+      },
+      {
+        "parameters": {
+          "jsCode": "const errData = $('On Workflow Error').first()?.json ?? {};\nconst cfg = $('Configuration').first()?.json ?? {};\n\nconst webhookUrl = String(cfg.discordWebhookUrl || '').trim();\nconst username = String(cfg.botUsername || 'HomeTheater Error Notifier').trim() || 'HomeTheater Error Notifier';\nconst baseUrl = String(cfg.n8nBaseUrl || 'https://automation.chrisfromnowhere.me').replace(/\\/+$/, '');\nconst channelLabel = String(cfg.channelLabel || '#server-updates').trim() || '#server-updates';\n\nconst workflowName = String(errData.workflow?.name || 'Unknown Workflow');\nconst workflowId = String(errData.workflow?.id || '');\nconst executionId = errData.execution?.id !== undefined && errData.execution?.id !== null\n  ? String(errData.execution.id)\n  : 'N/A';\nconst executionMode = String(errData.execution?.mode || 'production');\nconst failedNode = String(\n  errData.execution?.lastNodeExecuted ||\n  errData.execution?.error?.node?.name ||\n  'Unknown Node'\n);\n\nconst rawMessage = String(\n  errData.execution?.error?.message ||\n  errData.execution?.error?.description ||\n  'Unknown error occurred'\n);\nconst errorMessage = rawMessage.length > 950\n  ? rawMessage.slice(0, 947) + '...'\n  : rawMessage;\n\nconst rawStack = String(errData.execution?.error?.stack || '').trim();\nconst stackPreview = rawStack\n  ? (rawStack.length > 500 ? rawStack.slice(0, 497) + '...' : rawStack)\n  : '';\n\nconst workflowUrl = workflowId ? baseUrl + '/workflow/' + workflowId : baseUrl;\nconst executionUrl = errData.execution?.url\n  ? String(errData.execution.url)\n  : (workflowId && executionId !== 'N/A'\n      ? baseUrl + '/workflow/' + workflowId + '/executions/' + executionId\n      : workflowUrl);\n\nconst sanitizeCodeBlock = (text) => String(text).replace(/```/g, \"'''\");\n\nconst fields = [\n  {\n    name: 'Workflow',\n    value: workflowId ? '[' + workflowName + '](' + workflowUrl + ')' : workflowName,\n    inline: true\n  },\n  {\n    name: 'Failed Node',\n    value: '`' + failedNode + '`',\n    inline: true\n  },\n  {\n    name: 'Mode',\n    value: executionMode,\n    inline: true\n  },\n  {\n    name: 'Execution ID',\n    value: executionId !== 'N/A' ? '[#' + executionId + '](' + executionUrl + ')' : 'N/A',\n    inline: true\n  },\n  {\n    name: 'Error Message',\n    value: '```\\n' + sanitizeCodeBlock(errorMessage) + '\\n```',\n    inline: false\n  }\n];\n\nif (stackPreview) {\n  fields.push({\n    name: 'Stack Trace',\n    value: '```\\n' + sanitizeCodeBlock(stackPreview) + '\\n```',\n    inline: false\n  });\n}\n\nconst discordPayload = {\n  username,\n  embeds: [\n    {\n      title: 'Workflow Error: ' + workflowName,\n      url: executionUrl,\n      color: 15158332,\n      fields,\n      footer: {\n        text: 'HomeTheater Error Handler | ' + channelLabel\n      },\n      timestamp: new Date().toISOString()\n    }\n  ]\n};\n\nreturn [\n  {\n    json: {\n      webhookUrl,\n      hasWebhookUrl: /^https?:\\/\\/.+/.test(webhookUrl),\n      discordPayload\n    }\n  }\n];"
+        },
+        "id": "89afb613-278e-4510-8b4f-a2e2695b7b03",
+        "name": "Build Discord Error Payload",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          752,
+          288
+        ]
+      },
+      {
+        "parameters": {
+          "conditions": {
+            "options": {
+              "caseSensitive": true,
+              "leftValue": "",
+              "typeValidation": "strict",
+              "version": 1
+            },
+            "conditions": [
+              {
+                "id": "has-webhook-url",
+                "leftValue": "={{ $json.hasWebhookUrl }}",
+                "operator": {
+                  "type": "boolean",
+                  "operation": "true",
+                  "singleValue": true
+                },
+                "rightValue": true
+              }
+            ],
+            "combinator": "and"
+          },
+          "options": {}
+        },
+        "id": "f9eaabe2-4afc-4296-82a6-5c44bab3b31f",
+        "name": "Has Webhook URL?",
+        "type": "n8n-nodes-base.if",
+        "typeVersion": 2.4,
+        "position": [
+          976,
+          288
+        ]
+      },
+      {
+        "parameters": {
+          "method": "POST",
+          "url": "={{ $json.webhookUrl }}",
+          "sendBody": true,
+          "specifyBody": "json",
+          "jsonBody": "={{ JSON.stringify($json.discordPayload) }}",
+          "options": {}
+        },
+        "id": "489df59f-22a1-4ca8-b370-7ed092ad0ab7",
+        "name": "Send Discord Alert",
+        "type": "n8n-nodes-base.httpRequest",
+        "typeVersion": 4.5,
+        "retryOnFail": true,
+        "maxTries": 3,
+        "waitBetweenTries": 2000,
+        "position": [
+          1200,
+          288
+        ]
+      },
+      {
+        "parameters": {
+          "content": "## HomeTheater Error Notifier\n\nPosts formatted workflow failure alerts to `behind-the-scenes > #server-updates`.\n\n- **Configuration**: `discordWebhookUrl`, `botUsername`, `n8nBaseUrl`, `channelLabel`\n- Wired from `HomeTheater - Registration Portal` and `HomeTheater - Mod Approval Dashboard` via Workflow Settings (`errorWorkflow`).\n- Publish this workflow and both HomeTheater workflows after edits.",
+          "height": 224,
+          "width": 880,
+          "color": 4
+        },
+        "id": "b73ba713-4a1a-46e8-9aac-8dd2101a1768",
+        "name": "Sticky Note 5494b2bc",
+        "type": "n8n-nodes-base.stickyNote",
+        "typeVersion": 1,
+        "position": [
+          448,
+          -96
+        ]
+      }
+    ],
+    "connections": {
+      "On Workflow Error": {
+        "main": [
+          [
+            {
+              "node": "Configuration",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Configuration": {
+        "main": [
+          [
+            {
+              "node": "Build Discord Error Payload",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Build Discord Error Payload": {
+        "main": [
+          [
+            {
+              "node": "Has Webhook URL?",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Has Webhook URL?": {
+        "main": [
+          [
+            {
+              "node": "Send Discord Alert",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      }
+    },
+    "nodeGroups": [
+      {
+        "id": "98ffad00-ad9e-40cf-a504-60b3a09bb491",
+        "name": "Format & Send Error Alert",
+        "nodeIds": [
+          "e35e174a-e58d-43aa-a20d-bf8184d99418",
+          "89afb613-278e-4510-8b4f-a2e2695b7b03",
+          "f9eaabe2-4afc-4296-82a6-5c44bab3b31f",
+          "489df59f-22a1-4ca8-b370-7ed092ad0ab7"
+        ],
+        "description": "Loads webhook config, formats the failure embed, and posts it to #server-updates."
+      }
+    ],
+    "authors": "Chris Tayao",
+    "name": "Version 66fb9fe3",
+    "description": "",
+    "autosaved": false,
+    "createdAt": "2026-12-26T05:08:08.059Z",
+    "updatedAt": "2026-12-26T05:08:16.535Z",
+    "workflowPublishHistory": [
+      {
+        "id": 621,
+        "workflowId": "lsnj13ecrmOi5Mgx",
+        "versionId": "66fb9fe3-62ac-4fa9-b08a-8b964784aed0",
+        "event": "activated",
+        "userId": "31577cf9-c53d-4d9d-a3be-a40f8759e408",
+        "createdAt": "2026-12-26T05:08:16.497Z"
+      },
+      {
+        "id": 626,
+        "workflowId": "lsnj13ecrmOi5Mgx",
+        "versionId": "66fb9fe3-62ac-4fa9-b08a-8b964784aed0",
+        "event": "deactivated",
+        "userId": "31577cf9-c53d-4d9d-a3be-a40f8759e408",
+        "createdAt": "2026-12-26T06:27:44.319Z"
+      },
+      {
+        "id": 627,
+        "workflowId": "lsnj13ecrmOi5Mgx",
+        "versionId": "66fb9fe3-62ac-4fa9-b08a-8b964784aed0",
+        "event": "activated",
+        "userId": "31577cf9-c53d-4d9d-a3be-a40f8759e408",
+        "createdAt": "2026-12-26T06:27:44.319Z"
+      },
+      {
+        "id": 634,
+        "workflowId": "lsnj13ecrmOi5Mgx",
+        "versionId": "66fb9fe3-62ac-4fa9-b08a-8b964784aed0",
+        "event": "deactivated",
+        "userId": "31577cf9-c53d-4d9d-a3be-a40f8759e408",
+        "createdAt": "2026-12-26T06:29:08.018Z"
+      },
+      {
+        "id": 635,
+        "workflowId": "lsnj13ecrmOi5Mgx",
+        "versionId": "66fb9fe3-62ac-4fa9-b08a-8b964784aed0",
+        "event": "activated",
+        "userId": "31577cf9-c53d-4d9d-a3be-a40f8759e408",
+        "createdAt": "2026-12-26T06:29:08.018Z"
+      }
+    ]
+  },
+  "parentFolder": {
+    "id": "uJIZyt6YzUC5cTqk",
+    "name": "HomeTheater",
+    "parentFolderId": "uyHY3rqdXA3JHpFC",
+    "createdAt": "2026-12-25T16:54:06.024Z",
+    "updatedAt": "2026-12-25T16:54:06.024Z"
+  }
+}
