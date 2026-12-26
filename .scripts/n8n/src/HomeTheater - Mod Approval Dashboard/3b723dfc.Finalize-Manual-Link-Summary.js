@@ -19,6 +19,8 @@ function main() {
 
   const announceWelcome = Boolean(link.announceWelcome);
   const seerrUrl = String(cfg.seerrUrl || '').trim();
+  const linksChannelId = String(cfg.linksChannelId || '').trim();
+  const linksMention = linksChannelId ? '<#' + linksChannelId + '>' : '#links';
   const welcomeMessage =
     'Welcome <@' +
     String(link.discordUserId || '') +
@@ -26,9 +28,9 @@ function main() {
     'Sign in to Jellyfin using your Jellyfin username (`' +
     String(link.jellyfinUsername || '') +
     '`).' +
-    (seerrUrl
-      ? '\nRequest movies and shows on Seerr (same Jellyfin login, links in #links).'
-      : '');
+    '\nRequest movies and shows on Seerr (same Jellyfin login, links in ' +
+    linksMention +
+    ').';
 
   const warningSuffix =
     warnings.length > 0 ? '\n**Warnings:** ' + warnings.join('; ') : '';

@@ -17,8 +17,10 @@ function main() {
   }
 
   const seerrUrl = String(cfg.seerrUrl || '').trim();
+  const linksChannelId = String(cfg.linksChannelId || '').trim();
+  const linksMention = linksChannelId ? '<#' + linksChannelId + '>' : '#links';
   const jellyfinPublicNote = 'Sign in to Jellyfin using your Discord username (`' + prep.discordUsername + '`) and the password you set.';
-  const seerrNote = seerrUrl ? '\nRequest movies and shows on Seerr (same Jellyfin login, links in #links).' : '';
+  const seerrNote = seerrUrl ? '\nRequest movies and shows on Seerr (same Jellyfin login, links in ' + linksMention + ').' : '';
   const welcomeMessage =
     'Welcome <@' + prep.discordUserId + '>! You have been approved and granted the **Watcher** role with full access to **Thirio Home Theater**.\n' +
     jellyfinPublicNote +
