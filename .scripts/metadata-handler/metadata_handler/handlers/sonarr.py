@@ -16,6 +16,7 @@ from metadata_handler.handlers.base import (
     LibraryHandler,
     ScanContext,
     build_bundle_rename_actions,
+    build_single_thumb_fix_action,
     check_episode_thumb_and_trickplay,
     check_orphan_sidecars,
     check_root_artwork,
@@ -593,9 +594,12 @@ class SonarrHandler(LibraryHandler):
         *,
         item_id: str | None = None,
         unit_id: str | None = None,
+        fix_kind: str | None = None,
+        season_name: str | None = None,
     ) -> tuple[list[PlanAction], list[str]]:
         actions: list[PlanAction] = []
         warnings: list[str] = []
+        nfo_only = fix_kind == "generate_episode_nfo"
 
         target_items = [
             it for it in scan.items if item_id is None or it.id == item_id
@@ -612,7 +616,12 @@ class SonarrHandler(LibraryHandler):
             )
 
             # Generate missing tvshow.nfo when scoping at item/library level
-            if unit_id is None and item.nfo_path is None and matched_series is not None:
+            if (
+                unit_id is None
+                and season_name is None
+                and item.nfo_path is None
+                and matched_series is not None
+            ):
                 nfo_dst = item.dir_path / "tvshow.nfo"
                 xml = NfoStore.from_sonarr_series(nfo_dst, matched_series)
                 actions.append(
@@ -623,14 +632,20 @@ class SonarrHandler(LibraryHandler):
                         description=f"Generate tvshow.nfo from Sonarr for '{item.title}'",
                         xml_preview=NfoStore.diff_preview(nfo_dst, xml),
                         nfo_content=xml,
+                        fix_kind="generate_tvshow_nfo",
                     )
                 )
 
             for season in item.seasons:
+                if season_name is not None and season.name != season_name:
+                    continue
                 for unit in season.units:
                     if unit_id is not None and unit.id != unit_id:
                         continue
                     if unit.video_path is None:
+                        continue
+                    if fix_kind == "rename_thumb" and unit_id is not None:
+                        actions.extend(build_single_thumb_fix_action(unit))
                         continue
                     target_dir = (
                         scan.root.path / unit.expected_rel_dir
@@ -644,6 +659,7 @@ class SonarrHandler(LibraryHandler):
                             target_dir=target_dir,
                             target_stem=target_stem,
                             thumb_rename_to_dash_thumb=True,
+                            fix_kind="rename_episode_bundle",
                         )
                     )
                     if unit.nfo_path is None:
@@ -651,7 +667,9 @@ class SonarrHandler(LibraryHandler):
                             episodes, unit.season, unit.episode, unit.air_date
                         )
                         if ep_match is not None:
-                            nfo_dst = target_dir / f"{target_stem}.nfo"
+                            nfo_dir = unit.dir_path if nfo_only else target_dir
+                            nfo_stem = unit.video_path.stem if nfo_only else target_stem
+                            nfo_dst = nfo_dir / f"{nfo_stem}.nfo"
                             xml = NfoStore.from_sonarr_episode(nfo_dst, ep_match)
                             actions.append(
                                 PlanAction(
@@ -661,6 +679,7 @@ class SonarrHandler(LibraryHandler):
                                     description=f"Generate {nfo_dst.name} from Sonarr",
                                     xml_preview=NfoStore.diff_preview(nfo_dst, xml),
                                     nfo_content=xml,
+                                    fix_kind="generate_episode_nfo",
                                 )
                             )
 
@@ -676,11 +695,13 @@ class SonarrHandler(LibraryHandler):
                             src=str(season.dir_path),
                             dst=str(new_s_dir),
                             description=f"Rename season folder '{season.name}' -> '{season.expected_name}'",
+                            fix_kind="rename_season_folder",
                         )
                     )
 
             if (
                 unit_id is None
+                and season_name is None
                 and item.expected_folder_name is not None
                 and item.dir_path.name != item.expected_folder_name
             ):
@@ -691,6 +712,7 @@ class SonarrHandler(LibraryHandler):
                         src=str(item.dir_path),
                         dst=str(new_show_dir),
                         description=f"Rename show folder '{item.dir_path.name}' -> '{item.expected_folder_name}'",
+                        fix_kind="rename_show_folder",
                     )
                 )
                 if item.remote_id is not None:
@@ -702,6 +724,7 @@ class SonarrHandler(LibraryHandler):
                             description=f"Update Sonarr series #{item.remote_id} path & trigger RescanSeries",
                             remote_id=item.remote_id,
                             remote_new_path=item.expected_folder_name,
+                            fix_kind="rename_show_folder",
                         )
                     )
                 else:
@@ -709,4 +732,6 @@ class SonarrHandler(LibraryHandler):
                         f"'{item.dir_path.name}' is not matched in Sonarr; path will not be synced remotely."
                     )
 
+        if fix_kind is not None:
+            actions = [a for a in actions if a.fix_kind == fix_kind]
         return actions, warnings

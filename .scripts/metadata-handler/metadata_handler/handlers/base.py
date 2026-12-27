@@ -300,6 +300,26 @@ def compute_scan_counts(scan: LibraryScan) -> None:
     scan.healthy_count = healthy
 
 
+def build_single_thumb_fix_action(unit: MediaUnit) -> list[PlanAction]:
+    """Rename a non-`-thumb.jpg` thumbnail sidecar in place without moving the video."""
+    if unit.video_path is None:
+        return []
+    stem = unit.video_path.stem
+    dst = unit.dir_path / f"{stem}-thumb.jpg"
+    for sc in unit.sidecars:
+        if sc.kind == "thumb" and sc.path != dst:
+            return [
+                PlanAction(
+                    action_type="move_file",
+                    src=str(sc.path),
+                    dst=str(dst),
+                    description=f"Rename thumbnail {sc.path.name} -> {dst.name}",
+                    fix_kind="rename_thumb",
+                )
+            ]
+    return []
+
+
 def build_bundle_rename_actions(
     unit: MediaUnit,
     target_dir: Path,
@@ -307,16 +327,14 @@ def build_bundle_rename_actions(
     *,
     thumb_rename_to_dash_thumb: bool = True,
     source_video_stem: str | None = None,
+    fix_kind: str = "",
 ) -> list[PlanAction]:
     """Build lockstep move/rename actions for a video and all matching sidecars."""
     actions: list[PlanAction] = []
     if unit.video_path is None:
         return actions
     old_stem = source_video_stem if source_video_stem is not None else unit.video_path.stem
-    need_move = (
-        unit.dir_path != target_dir
-        or old_stem != target_stem
-    )
+    need_move = unit.dir_path != target_dir or old_stem != target_stem
 
     for sc in unit.sidecars:
         name_l = sc.path.name.lower()
@@ -329,6 +347,7 @@ def build_bundle_rename_actions(
                         src=str(sc.path),
                         dst=str(dst),
                         description=f"Move trickplay folder -> {dst.name}",
+                        fix_kind=fix_kind,
                     )
                 )
             continue
@@ -342,6 +361,7 @@ def build_bundle_rename_actions(
                         src=str(sc.path),
                         dst=str(dst),
                         description=f"Rename thumbnail -> {dst.name}",
+                        fix_kind="rename_thumb" if not need_move else fix_kind,
                     )
                 )
             continue
@@ -356,6 +376,7 @@ def build_bundle_rename_actions(
                         src=str(sc.path),
                         dst=str(dst),
                         description=f"Move/rename {sc.path.name} -> {dst.name}",
+                        fix_kind=fix_kind,
                     )
                 )
         elif name_l == "folder.jpg" and thumb_rename_to_dash_thumb:
@@ -367,6 +388,7 @@ def build_bundle_rename_actions(
                         src=str(sc.path),
                         dst=str(dst),
                         description=f"Rename thumbnail -> {dst.name}",
+                        fix_kind="rename_thumb",
                     )
                 )
 
@@ -476,5 +498,7 @@ class LibraryHandler(ABC):
         *,
         item_id: str | None = None,
         unit_id: str | None = None,
+        fix_kind: str | None = None,
+        season_name: str | None = None,
     ) -> tuple[list[PlanAction], list[str]]:
         """Return (actions, warnings) for the selected scope."""

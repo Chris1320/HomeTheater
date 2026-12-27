@@ -21,6 +21,7 @@ class CliNamespace(argparse.Namespace):
     sonarr: list[Path] | None = None
     radarr: list[Path] | None = None
     music_videos: list[Path] | None = None
+    music: list[Path] | None = None
     youtube: list[Path] | None = None
     env_path: Path | None = None
     host: str = "127.0.0.1"
@@ -59,6 +60,14 @@ def build_parser() -> argparse.ArgumentParser:
         dest="music_videos",
         metavar="PATH",
         help="Path to a yt-dlp music videos library (repeatable).",
+    )
+    _ = parser.add_argument(
+        "--music",
+        type=Path,
+        action="append",
+        default=None,
+        metavar="PATH",
+        help="Path to a MusicBrainz Picard-organized music library (repeatable).",
     )
     _ = parser.add_argument(
         "--youtube",
@@ -101,6 +110,7 @@ def _collect_roots(ns: CliNamespace) -> tuple[LibraryRoot, ...]:
         ("sonarr", ns.sonarr or []),
         ("radarr", ns.radarr or []),
         ("music-videos", ns.music_videos or []),
+        ("music", ns.music or []),
         ("youtube", ns.youtube or []),
     ]
     roots: list[LibraryRoot] = []
@@ -119,7 +129,7 @@ def _collect_roots(ns: CliNamespace) -> tuple[LibraryRoot, ...]:
             )
     if not roots:
         raise HandlerError(
-            "Provide at least one library path via --sonarr, --radarr, --music-videos, or --youtube."
+            "Provide at least one library path via --sonarr, --radarr, --music, --music-videos, or --youtube."
         )
     return tuple(roots)
 

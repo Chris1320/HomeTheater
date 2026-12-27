@@ -299,7 +299,10 @@ class RadarrHandler(LibraryHandler):
         *,
         item_id: str | None = None,
         unit_id: str | None = None,
+        fix_kind: str | None = None,
+        season_name: str | None = None,
     ) -> tuple[list[PlanAction], list[str]]:
+        del season_name
         actions: list[PlanAction] = []
         warnings: list[str] = []
 
@@ -328,6 +331,7 @@ class RadarrHandler(LibraryHandler):
                                 src=str(stem_nfo),
                                 dst="",
                                 description=f"Delete redundant {stem_nfo.name} (movie.nfo already exists)",
+                                fix_kind="delete_duplicate_nfo",
                             )
                         )
                         skip_nfo_move = True
@@ -338,6 +342,7 @@ class RadarrHandler(LibraryHandler):
                                 src=str(stem_nfo),
                                 dst=str(item.dir_path / "movie.nfo"),
                                 description=f"Rename {stem_nfo.name} -> movie.nfo",
+                                fix_kind="rename_to_movie_nfo",
                             )
                         )
                         skip_nfo_move = True
@@ -348,6 +353,7 @@ class RadarrHandler(LibraryHandler):
                     target_dir=item.dir_path,
                     target_stem=target_stem,
                     thumb_rename_to_dash_thumb=False,
+                    fix_kind="rename_movie_bundle",
                 )
                 for act in bundle_actions:
                     if skip_nfo_move and act.src == str(stem_nfo):
@@ -370,6 +376,7 @@ class RadarrHandler(LibraryHandler):
                         description=f"Generate movie.nfo from Radarr for '{item.title}'",
                         xml_preview=NfoStore.diff_preview(nfo_dst, xml),
                         nfo_content=xml,
+                        fix_kind="generate_movie_nfo",
                     )
                 )
 
@@ -385,6 +392,7 @@ class RadarrHandler(LibraryHandler):
                         src=str(item.dir_path),
                         dst=str(new_dir),
                         description=f"Rename movie folder '{item.dir_path.name}' -> '{item.expected_folder_name}'",
+                        fix_kind="rename_movie_folder",
                     )
                 )
                 if item.remote_id is not None:
@@ -396,6 +404,7 @@ class RadarrHandler(LibraryHandler):
                             description=f"Update Radarr movie #{item.remote_id} path & trigger RescanMovie",
                             remote_id=item.remote_id,
                             remote_new_path=item.expected_folder_name,
+                            fix_kind="rename_movie_folder",
                         )
                     )
                 else:
@@ -403,4 +412,6 @@ class RadarrHandler(LibraryHandler):
                         f"'{item.dir_path.name}' is not matched in Radarr; path will not be synced remotely."
                     )
 
+        if fix_kind is not None:
+            actions = [a for a in actions if a.fix_kind == fix_kind]
         return actions, warnings

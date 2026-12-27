@@ -10,13 +10,18 @@
     filter: "all",
     search: "",
     pendingPlanId: null,
+    pendingPlan: null,
+    pendingPlanRequest: null,
     nfoContext: { path: "", rootTag: "movie", itemId: null, unitId: null, mode: "structured" },
+    tagsContext: { path: "" },
     renameContext: { itemId: null, unitId: null },
   };
 
   const els = {
+    toastStack: document.getElementById("toast-stack"),
     serviceStatus: document.getElementById("service-status"),
     libraryList: document.getElementById("library-list"),
+    libraryStats: document.getElementById("library-stats"),
     activeLibTitle: document.getElementById("active-library-title"),
     activeLibPath: document.getElementById("active-library-path"),
     btnRescanAll: document.getElementById("btn-rescan-all"),
@@ -24,14 +29,18 @@
     btnFixLib: document.getElementById("btn-fix-lib"),
     btnRefreshJf: document.getElementById("btn-refresh-jellyfin"),
     searchInput: document.getElementById("search-input"),
-    notice: document.getElementById("notice-banner"),
     itemList: document.getElementById("item-list"),
+    itemCountBadge: document.getElementById("item-count-badge"),
     detailEmpty: document.getElementById("detail-empty"),
     detailContent: document.getElementById("detail-content"),
     confirmDialog: document.getElementById("confirm-dialog"),
     confirmScope: document.getElementById("confirm-scope"),
     confirmWarnings: document.getElementById("confirm-warnings"),
     confirmActions: document.getElementById("confirm-actions"),
+    confirmToolbar: document.getElementById("confirm-toolbar"),
+    confirmSelectAll: document.getElementById("confirm-select-all"),
+    confirmSelectNone: document.getElementById("confirm-select-none"),
+    confirmSelectedCount: document.getElementById("confirm-selected-count"),
     confirmRefreshJf: document.getElementById("confirm-refresh-jf"),
     confirmCloseX: document.getElementById("confirm-close-x"),
     confirmApplyBtn: document.getElementById("confirm-apply-btn"),
@@ -52,7 +61,35 @@
     renameCloseX: document.getElementById("rename-close-x"),
     renameCancelBtn: document.getElementById("rename-cancel-btn"),
     renamePreviewBtn: document.getElementById("rename-preview-btn"),
+    tagsDialog: document.getElementById("tags-dialog"),
+    tagsPathLabel: document.getElementById("tags-path-label"),
+    tagsCloseX: document.getElementById("tags-close-x"),
+    tagsCancelBtn: document.getElementById("tags-cancel-btn"),
+    tagsSaveBtn: document.getElementById("tags-save-btn"),
   };
+
+  function refreshIcons() {
+    if (window.lucide && typeof window.lucide.createIcons === "function") {
+      window.lucide.createIcons();
+    }
+  }
+
+  function makeIcon(name, cls = "w-3.5 h-3.5") {
+    const i = document.createElement("i");
+    i.setAttribute("data-lucide", name);
+    i.setAttribute("aria-hidden", "true");
+    i.className = `${cls} shrink-0`;
+    return i;
+  }
+
+  function libraryIconName(mediaType) {
+    if (mediaType === "radarr") return "film";
+    if (mediaType === "sonarr") return "tv";
+    if (mediaType === "music") return "disc-3";
+    if (mediaType === "music-videos") return "music-2";
+    if (mediaType === "youtube") return "youtube";
+    return "folder";
+  }
 
   function setupLightDismissFallback() {
     if ("closedBy" in HTMLDialogElement.prototype) return;
@@ -72,14 +109,42 @@
   }
 
   function showNotice(message, kind = "info") {
-    els.notice.hidden = false;
-    els.notice.textContent = message;
-    els.notice.className = "notice" + (kind === "error" ? " notice-error" : kind === "ok" ? " notice-ok" : "");
+    const toast = document.createElement("div");
+    const theme =
+      kind === "error"
+        ? "bg-red-950/95 border-red-500/40 text-red-100"
+        : kind === "ok"
+        ? "bg-emerald-950/95 border-emerald-500/40 text-emerald-100"
+        : "bg-slate-900/95 border-sky-500/40 text-sky-100";
+    toast.className = `pointer-events-auto rounded-xl border shadow-2xl px-3.5 py-2.5 text-xs flex items-start gap-2.5 ${theme}`;
+
+    const iconName =
+      kind === "error" ? "alert-circle" : kind === "ok" ? "check-circle-2" : "info";
+    toast.appendChild(makeIcon(iconName, "w-4 h-4 mt-0.5"));
+
+    const text = document.createElement("span");
+    text.className = "flex-1 leading-relaxed break-words";
+    text.textContent = message;
+    toast.appendChild(text);
+
+    const closeBtn = document.createElement("button");
+    closeBtn.type = "button";
+    closeBtn.className = "opacity-70 hover:opacity-100 shrink-0";
+    closeBtn.setAttribute("aria-label", "Dismiss notification");
+    closeBtn.appendChild(makeIcon("x", "w-3.5 h-3.5"));
+    closeBtn.addEventListener("click", () => toast.remove());
+    toast.appendChild(closeBtn);
+
+    els.toastStack.appendChild(toast);
+    refreshIcons();
+
+    if (kind !== "error") {
+      window.setTimeout(() => toast.remove(), 5000);
+    }
   }
 
   function clearNotice() {
-    els.notice.hidden = true;
-    els.notice.textContent = "";
+    els.toastStack.replaceChildren();
   }
 
   async function api(url, options = {}) {
@@ -92,11 +157,39 @@
     return data;
   }
 
-  function makePill(text, cls) {
+  function makePill(text, variant = "neutral", iconName = null) {
+    const styles = {
+      ok: "bg-emerald-500/15 text-emerald-300 border-emerald-500/30",
+      warn: "bg-amber-500/15 text-amber-300 border-amber-500/30",
+      err: "bg-red-500/15 text-red-300 border-red-500/30",
+      info: "bg-sky-500/15 text-sky-300 border-sky-500/30",
+      indigo: "bg-indigo-500/15 text-indigo-300 border-indigo-400/30",
+      neutral: "bg-slate-800/80 text-slate-300 border-slate-700/80",
+    };
     const span = document.createElement("span");
-    span.className = `pill ${cls}`;
-    span.textContent = text;
+    span.className = `inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold border whitespace-nowrap ${styles[variant] || styles.neutral}`;
+    if (iconName) span.appendChild(makeIcon(iconName, "w-3 h-3"));
+    span.appendChild(document.createTextNode(text));
     return span;
+  }
+
+  function renderDiffLines(preEl, diffText) {
+    const code = preEl.querySelector("code");
+    code.replaceChildren();
+    const text = diffText || "(no changes)";
+    const lines = text.split("\n");
+    for (const line of lines) {
+      const span = document.createElement("span");
+      let cls = "diff-line text-slate-300";
+      if (line.startsWith("+") && !line.startsWith("+++")) cls = "diff-line diff-add";
+      else if (line.startsWith("-") && !line.startsWith("---")) cls = "diff-line diff-del";
+      else if (line.startsWith("@@") || line.startsWith("+++") || line.startsWith("---")) {
+        cls = "diff-line diff-hunk";
+      }
+      span.className = cls;
+      span.textContent = line || " ";
+      code.appendChild(span);
+    }
   }
 
   function renderServices() {
@@ -105,14 +198,17 @@
     for (const name of ["sonarr", "radarr", "jellyfin"]) {
       const info = state.services[name];
       const label = name.charAt(0).toUpperCase() + name.slice(1);
+      const ok = Boolean(info && info.configured);
       els.serviceStatus.appendChild(
         makePill(
-          info && info.configured ? `${label}: Connected` : `${label}: Not configured`,
-          info && info.configured ? "pill-ok" : "pill-warn"
+          ok ? `${label}: Connected` : `${label}: Offline`,
+          ok ? "ok" : "warn",
+          ok ? "check-circle-2" : "alert-triangle"
         )
       );
     }
     els.btnRefreshJf.disabled = !(state.services.jellyfin && state.services.jellyfin.configured);
+    refreshIcons();
   }
 
   function renderLibraries() {
@@ -120,31 +216,88 @@
     for (const lib of state.libraries) {
       const li = document.createElement("li");
       const btn = document.createElement("button");
+      const active = lib.id === state.activeLibId;
       btn.type = "button";
-      btn.className = "library-btn" + (lib.id === state.activeLibId ? " is-active" : "");
+      btn.className =
+        "w-full text-left rounded-xl p-2.5 border transition flex flex-col gap-2 " +
+        (active
+          ? "bg-indigo-500/15 border-indigo-400/50 text-white shadow-inner"
+          : "bg-transparent border-transparent hover:bg-slate-800/70 text-slate-200");
       btn.addEventListener("click", () => selectLibrary(lib.id));
 
       const top = document.createElement("div");
-      top.className = "row-between";
-      const name = document.createElement("strong");
+      top.className = "flex items-center justify-between gap-2";
+      const left = document.createElement("div");
+      left.className = "flex items-center gap-2 min-w-0";
+      left.appendChild(
+        makeIcon(libraryIconName(lib.media_type), active ? "w-4 h-4 text-indigo-300" : "w-4 h-4 text-slate-400")
+      );
+      const name = document.createElement("span");
+      name.className = "text-sm font-semibold truncate";
       name.textContent = lib.name;
-      top.append(name, makePill(lib.media_type, "pill-info"));
+      left.appendChild(name);
+      top.append(left, makePill(lib.media_type, "neutral"));
 
       const counts = document.createElement("div");
-      counts.className = "status-pills";
-      if (lib.error_count > 0) counts.appendChild(makePill(`${lib.error_count} err`, "pill-err"));
-      if (lib.warning_count > 0) counts.appendChild(makePill(`${lib.warning_count} warn`, "pill-warn"));
-      counts.appendChild(makePill(`${lib.healthy_count}/${lib.item_count} ok`, "pill-ok"));
+      counts.className = "flex flex-wrap gap-1.5 pl-6";
+      if (lib.error_count > 0) counts.appendChild(makePill(`${lib.error_count} err`, "err"));
+      if (lib.warning_count > 0) counts.appendChild(makePill(`${lib.warning_count} warn`, "warn"));
+      counts.appendChild(makePill(`${lib.healthy_count}/${lib.item_count} ok`, "ok"));
 
       btn.append(top, counts);
       li.appendChild(btn);
       els.libraryList.appendChild(li);
     }
+    refreshIcons();
+  }
+
+  function renderLibraryStats(detail) {
+    els.libraryStats.replaceChildren();
+    if (!detail) return;
+    const total = detail.item_count || 0;
+    const pct = total > 0 ? Math.round((detail.healthy_count / total) * 100) : 100;
+
+    const cards = [
+      { label: "Total items", value: String(total), tone: "text-white", icon: "layers" },
+      { label: "Errors", value: String(detail.error_count), tone: detail.error_count > 0 ? "text-red-300" : "text-slate-300", icon: "alert-circle" },
+      { label: "Warnings", value: String(detail.warning_count), tone: detail.warning_count > 0 ? "text-amber-300" : "text-slate-300", icon: "alert-triangle" },
+      { label: "Healthy", value: `${pct}%`, tone: pct === 100 ? "text-emerald-300" : "text-indigo-300", icon: "check-circle-2", bar: pct },
+    ];
+
+    for (const c of cards) {
+      const box = document.createElement("div");
+      box.className = "rounded-xl bg-slate-950/65 border border-slate-800/80 px-3 py-2.5 flex flex-col gap-1";
+      const labelRow = document.createElement("div");
+      labelRow.className = "flex items-center justify-between text-[11px] font-medium text-slate-400";
+      const lbl = document.createElement("span");
+      lbl.textContent = c.label;
+      labelRow.append(lbl, makeIcon(c.icon, "w-3.5 h-3.5 text-slate-500"));
+
+      const val = document.createElement("div");
+      val.className = `text-lg font-bold tabular-nums leading-tight ${c.tone}`;
+      val.textContent = c.value;
+      box.append(labelRow, val);
+
+      if (typeof c.bar === "number") {
+        const track = document.createElement("div");
+        track.className = "h-1.5 rounded-full bg-slate-800 overflow-hidden mt-0.5";
+        const fill = document.createElement("div");
+        fill.className = c.bar === 100 ? "h-full bg-emerald-500 rounded-full" : "h-full bg-indigo-500 rounded-full";
+        fill.style.width = `${c.bar}%`;
+        track.appendChild(fill);
+        box.appendChild(track);
+      }
+      els.libraryStats.appendChild(box);
+    }
+    refreshIcons();
   }
 
   function renderItems() {
     els.itemList.replaceChildren();
-    if (!state.activeLibDetail) return;
+    if (!state.activeLibDetail) {
+      els.itemCountBadge.textContent = "";
+      return;
+    }
     const q = state.search.trim().toLowerCase();
     const filtered = state.activeLibDetail.items.filter((item) => {
       if (state.filter === "errors" && item.error_count === 0) return false;
@@ -156,10 +309,11 @@
       }
       return true;
     });
+    els.itemCountBadge.textContent = `${filtered.length} / ${state.activeLibDetail.items.length}`;
 
     if (filtered.length === 0) {
       const li = document.createElement("li");
-      li.className = "muted";
+      li.className = "py-8 text-center text-xs text-slate-500";
       li.textContent = "No matching items.";
       els.itemList.appendChild(li);
       return;
@@ -168,14 +322,37 @@
     for (const item of filtered) {
       const li = document.createElement("li");
       const btn = document.createElement("button");
-      btn.type = "button";
       const isSelected = state.activeItemDetail && state.activeItemDetail.id === item.id;
-      btn.className = "item-btn" + (isSelected ? " is-active" : "");
+      btn.type = "button";
+      btn.className =
+        "w-full text-left rounded-xl p-2 border transition flex items-center gap-2.5 " +
+        (isSelected
+          ? "bg-indigo-500/15 border-indigo-400/50 text-white"
+          : "bg-slate-950/35 border-transparent hover:bg-slate-800/75 text-slate-200");
       btn.addEventListener("click", () => selectItem(item.id));
 
+      if (item.poster) {
+        const img = document.createElement("img");
+        img.src = `/api/artwork?path=${encodeURIComponent(item.poster)}`;
+        img.alt = "";
+        img.loading = "lazy";
+        img.width = 40;
+        img.height = 56;
+        img.className = "w-10 h-14 rounded-lg object-cover border border-slate-700/70 bg-slate-950 shrink-0";
+        btn.appendChild(img);
+      } else {
+        const fallback = document.createElement("div");
+        fallback.className = "w-10 h-14 rounded-lg bg-slate-800/80 border border-slate-700/60 text-slate-500 grid place-items-center shrink-0";
+        fallback.appendChild(makeIcon(libraryIconName(item.media_type), "w-4 h-4"));
+        btn.appendChild(fallback);
+      }
+
+      const body = document.createElement("div");
+      body.className = "min-w-0 flex-1 space-y-1";
       const top = document.createElement("div");
-      top.className = "row-between";
+      top.className = "flex items-center justify-between gap-2";
       const title = document.createElement("strong");
+      title.className = "text-xs font-semibold truncate text-slate-100";
       title.textContent = item.title;
       const badge = makePill(
         item.error_count > 0
@@ -183,35 +360,53 @@
           : item.warning_count > 0
           ? `${item.warning_count} warn`
           : "OK",
-        item.error_count > 0 ? "pill-err" : item.warning_count > 0 ? "pill-warn" : "pill-ok"
+        item.error_count > 0 ? "err" : item.warning_count > 0 ? "warn" : "ok"
       );
       top.append(title, badge);
 
-      const meta = document.createElement("span");
-      meta.className = "muted mono";
+      const meta = document.createElement("div");
+      meta.className = "font-mono text-[11px] text-slate-500 truncate";
       meta.textContent = item.folder_name;
 
-      btn.append(top, meta);
+      body.append(top, meta);
+      btn.appendChild(body);
       li.appendChild(btn);
       els.itemList.appendChild(li);
     }
+    refreshIcons();
   }
 
-  function renderIssueList(issues) {
+  function renderIssueList(issues, ctx = null) {
     const ul = document.createElement("ul");
-    ul.className = "issue-list";
+    ul.className = "space-y-1.5";
     for (const issue of issues) {
       const li = document.createElement("li");
-      li.className = "issue-item";
-      const cls = issue.severity === "error" ? "pill-err" : issue.severity === "warning" ? "pill-warn" : "pill-info";
-      li.appendChild(makePill(issue.severity.toUpperCase(), cls));
-      if (issue.fixable) {
-        li.appendChild(document.createTextNode(" "));
-        li.appendChild(makePill("Fixable", "pill-ok"));
-      }
+      li.className = "rounded-xl border border-slate-800/90 bg-slate-950/60 px-3 py-2 flex items-center justify-between gap-3";
+
+      const body = document.createElement("div");
+      body.className = "flex flex-wrap items-center gap-2 min-w-0 flex-1";
+      const variant = issue.severity === "error" ? "err" : issue.severity === "warning" ? "warn" : "info";
+      const iconName =
+        issue.severity === "error" ? "alert-circle" : issue.severity === "warning" ? "alert-triangle" : "info";
+      body.appendChild(makePill(issue.severity.toUpperCase(), variant, iconName));
+      if (issue.fixable) body.appendChild(makePill("Fixable", "ok", "wrench"));
+
       const msg = document.createElement("span");
-      msg.textContent = ` ${issue.message}`;
-      li.appendChild(msg);
+      msg.className = "text-xs text-slate-200 leading-relaxed break-words";
+      msg.textContent = issue.message;
+      body.appendChild(msg);
+      li.appendChild(body);
+
+      if (issue.fixable && issue.fix_kind && ctx && ctx.itemId) {
+        const fixOneBtn = document.createElement("button");
+        fixOneBtn.type = "button";
+        fixOneBtn.className = "inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-600/20 hover:bg-emerald-600/35 border border-emerald-500/40 text-xs font-semibold text-emerald-200 shrink-0 transition";
+        fixOneBtn.append(makeIcon("wand-2", "w-3 h-3"), document.createTextNode("Fix"));
+        fixOneBtn.addEventListener("click", () =>
+          openAutofixPlan(ctx.itemId, ctx.unitId || null, issue.fix_kind, ctx.seasonName || null)
+        );
+        li.appendChild(fixOneBtn);
+      }
       ul.appendChild(li);
     }
     return ul;
@@ -219,14 +414,16 @@
 
   function renderUnitCard(item, unit) {
     const card = document.createElement("div");
-    card.className = "unit-card";
+    card.className = "pt-3 mt-3 border-t border-slate-800/80 space-y-2.5";
 
     const head = document.createElement("div");
-    head.className = "row-between";
+    head.className = "flex flex-wrap items-center justify-between gap-2";
     const label = document.createElement("strong");
-    const epTag = unit.season !== null && unit.episode !== null
-      ? `S${String(unit.season).padStart(2, "0")}E${String(unit.episode).padStart(2, "0")} - `
-      : "";
+    label.className = "text-sm font-semibold text-slate-100";
+    const epTag =
+      unit.season !== null && unit.episode !== null
+        ? `S${String(unit.season).padStart(2, "0")}E${String(unit.episode).padStart(2, "0")} - `
+        : "";
     label.textContent = `${epTag}${unit.title}`;
     head.appendChild(label);
 
@@ -234,61 +431,77 @@
     const codecText = [summary.quality, summary.video_codec, summary.audio_codec, summary.audio_channels]
       .filter(Boolean)
       .join(" / ");
-    if (codecText) head.appendChild(makePill(codecText, "pill-info"));
+    if (codecText) head.appendChild(makePill(codecText, "info"));
     card.appendChild(head);
 
     if (unit.video_path) {
       const p = document.createElement("div");
-      p.className = "muted mono";
+      p.className = "font-mono text-[11px] text-slate-500 break-all";
       p.textContent = unit.video_path;
       card.appendChild(p);
     }
 
     if (unit.issues && unit.issues.length > 0) {
-      card.appendChild(renderIssueList(unit.issues));
+      card.appendChild(
+        renderIssueList(unit.issues, { itemId: item.id, seasonName: null, unitId: unit.id })
+      );
     }
 
     const actions = document.createElement("div");
-    actions.className = "unit-actions";
+    actions.className = "flex flex-wrap gap-2";
 
     const fixBtn = document.createElement("button");
     fixBtn.type = "button";
-    fixBtn.className = "btn btn-accent btn-sm";
-    fixBtn.textContent = "Preview autofix";
+    fixBtn.className = "inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-emerald-600/20 hover:bg-emerald-600/35 border border-emerald-500/40 text-xs font-semibold text-emerald-200 transition";
+    fixBtn.append(makeIcon("wand-2", "w-3.5 h-3.5"), document.createTextNode("Preview autofix"));
     fixBtn.addEventListener("click", () => openAutofixPlan(item.id, unit.id));
     actions.appendChild(fixBtn);
 
     if (unit.video_path) {
       const renBtn = document.createElement("button");
       renBtn.type = "button";
-      renBtn.className = "btn btn-secondary btn-sm";
-      renBtn.textContent = "Rename";
+      renBtn.className = "inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-semibold text-slate-200 transition";
+      renBtn.append(makeIcon("pencil", "w-3.5 h-3.5"), document.createTextNode("Rename"));
       renBtn.addEventListener("click", () => openRenameDialog(item, unit));
       actions.appendChild(renBtn);
     }
 
-    const nfoBtn = document.createElement("button");
-    nfoBtn.type = "button";
-    nfoBtn.className = "btn btn-secondary btn-sm";
-    nfoBtn.textContent = unit.nfo_path ? "Edit NFO" : "Create NFO";
-    nfoBtn.addEventListener("click", () =>
-      openNfoDialog(
-        unit.nfo_path || (unit.video_path ? unit.video_path.replace(/\.[^.]+$/, ".nfo") : ""),
-        item.media_type === "radarr" ? "movie" : item.media_type === "music-videos" ? "musicvideo" : "episodedetails",
-        item.id,
-        unit.id
-      )
-    );
-    actions.appendChild(nfoBtn);
+    if (item.media_type === "music") {
+      const tagsBtn = document.createElement("button");
+      tagsBtn.type = "button";
+      tagsBtn.className = "inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-semibold text-indigo-200 transition";
+      tagsBtn.append(makeIcon("tag", "w-3.5 h-3.5"), document.createTextNode("Edit tags"));
+      tagsBtn.addEventListener("click", () => openTagsDialog(unit.video_path));
+      actions.appendChild(tagsBtn);
+    } else {
+      const nfoBtn = document.createElement("button");
+      nfoBtn.type = "button";
+      nfoBtn.className = "inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-semibold text-indigo-200 transition";
+      nfoBtn.append(
+        makeIcon("file-code-2", "w-3.5 h-3.5"),
+        document.createTextNode(unit.nfo_path ? "Edit NFO" : "Create NFO")
+      );
+      nfoBtn.addEventListener("click", () =>
+        openNfoDialog(
+          unit.nfo_path || (unit.video_path ? unit.video_path.replace(/\.[^.]+$/, ".nfo") : ""),
+          item.media_type === "radarr" ? "movie" : item.media_type === "music-videos" ? "musicvideo" : "episodedetails",
+          item.id,
+          unit.id
+        )
+      );
+      actions.appendChild(nfoBtn);
+    }
     card.appendChild(actions);
 
     if (unit.sidecars && unit.sidecars.length > 0) {
       const det = document.createElement("details");
+      det.className = "rounded-lg border border-slate-800/80 bg-slate-950/50 px-3 py-1.5";
       const sum = document.createElement("summary");
+      sum.className = "text-[11px] font-semibold text-slate-400 cursor-pointer select-none";
       sum.textContent = `Sidecars (${unit.sidecars.length})`;
       det.appendChild(sum);
       const list = document.createElement("ul");
-      list.className = "mono muted";
+      list.className = "mt-1.5 space-y-0.5 font-mono text-[11px] text-slate-500";
       for (const sc of unit.sidecars) {
         const li = document.createElement("li");
         li.textContent = `[${sc.kind}] ${sc.rel_path}`;
@@ -311,32 +524,80 @@
     els.detailContent.hidden = false;
     els.detailContent.replaceChildren();
 
-    const header = document.createElement("div");
-    header.className = "row-between";
+    // Hero card
+    const hero = document.createElement("div");
+    hero.className = "flex flex-col sm:flex-row sm:items-start justify-between gap-4 pb-4 border-b border-slate-800/80";
+
+    const heroLeft = document.createElement("div");
+    heroLeft.className = "flex items-start gap-4 min-w-0";
+
+    const posterSrc = (item.artwork && (item.artwork.folder || item.artwork.poster)) || "";
+    if (posterSrc) {
+      const img = document.createElement("img");
+      img.src = `/api/artwork?path=${encodeURIComponent(posterSrc)}`;
+      img.alt = `${item.title} poster`;
+      img.loading = "lazy";
+      img.width = 76;
+      img.height = 112;
+      img.className = "w-[76px] h-[112px] rounded-xl object-cover border border-slate-700/80 shadow-lg shrink-0 bg-slate-950";
+      heroLeft.appendChild(img);
+    }
+
     const titleWrap = document.createElement("div");
+    titleWrap.className = "min-w-0 space-y-1.5";
     const h3 = document.createElement("h3");
     h3.id = "detail-heading";
+    h3.className = "text-xl font-bold text-white tracking-tight";
     h3.textContent = item.year ? `${item.title} (${item.year})` : item.title;
-    const pathEl = document.createElement("p");
-    pathEl.className = "muted mono";
+
+    const badges = document.createElement("div");
+    badges.className = "flex flex-wrap gap-1.5";
+    badges.appendChild(makePill(item.sub_type || item.media_type, "indigo"));
+    if (item.imdb_id) badges.appendChild(makePill(item.imdb_id, "neutral"));
+    if (item.error_count > 0) badges.appendChild(makePill(`${item.error_count} error(s)`, "err", "alert-circle"));
+    if (item.warning_count > 0) badges.appendChild(makePill(`${item.warning_count} warning(s)`, "warn", "alert-triangle"));
+    if (item.healthy) badges.appendChild(makePill("Healthy", "ok", "check-circle-2"));
+
+    const pathRow = document.createElement("div");
+    pathRow.className = "flex flex-wrap items-center gap-2";
+    const pathEl = document.createElement("span");
+    pathEl.className = "font-mono text-xs text-slate-400 break-all";
     pathEl.textContent = item.dir_path;
-    titleWrap.append(h3, pathEl);
+    const copyBtn = document.createElement("button");
+    copyBtn.type = "button";
+    copyBtn.className = "inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-800 hover:bg-slate-700 border border-slate-700 text-[11px] font-medium text-slate-300 transition shrink-0";
+    copyBtn.append(makeIcon("copy", "w-3 h-3"), document.createTextNode("Copy"));
+    copyBtn.addEventListener("click", async () => {
+      try {
+        await navigator.clipboard.writeText(item.dir_path);
+        showNotice("Copied path to clipboard.", "ok");
+      } catch {
+        showNotice("Clipboard access denied.", "error");
+      }
+    });
+    pathRow.append(pathEl, copyBtn);
+
+    titleWrap.append(h3, badges, pathRow);
+    heroLeft.appendChild(titleWrap);
 
     const btnWrap = document.createElement("div");
-    btnWrap.className = "unit-actions";
+    btnWrap.className = "flex flex-wrap items-center gap-2 shrink-0";
     const fixBtn = document.createElement("button");
     fixBtn.type = "button";
-    fixBtn.className = "btn btn-accent";
-    fixBtn.textContent = "Preview item autofix";
+    fixBtn.className = "inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-xs font-semibold text-white shadow-lg shadow-emerald-950/40 transition";
+    fixBtn.append(makeIcon("wand-2", "w-3.5 h-3.5"), document.createTextNode("Preview item autofix"));
     fixBtn.addEventListener("click", () => openAutofixPlan(item.id, null));
     btnWrap.appendChild(fixBtn);
 
-    if (item.media_type !== "music-videos") {
+    if (item.media_type !== "music-videos" && item.media_type !== "music") {
       const nfoName = item.media_type === "radarr" ? "movie.nfo" : "tvshow.nfo";
       const nfoBtn = document.createElement("button");
       nfoBtn.type = "button";
-      nfoBtn.className = "btn btn-secondary";
-      nfoBtn.textContent = item.nfo_path ? `Edit ${nfoName}` : `Create ${nfoName}`;
+      nfoBtn.className = "inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-semibold text-indigo-200 transition";
+      nfoBtn.append(
+        makeIcon("file-code-2", "w-3.5 h-3.5"),
+        document.createTextNode(item.nfo_path ? `Edit ${nfoName}` : `Create ${nfoName}`)
+      );
       nfoBtn.addEventListener("click", () =>
         openNfoDialog(
           item.nfo_path || `${item.dir_path}/${nfoName}`,
@@ -348,61 +609,130 @@
       btnWrap.appendChild(nfoBtn);
     }
 
-    header.append(titleWrap, btnWrap);
-    els.detailContent.appendChild(header);
+    hero.append(heroLeft, btnWrap);
+    els.detailContent.appendChild(hero);
 
+    // Artwork gallery
     const artKeys = Object.keys(item.artwork || {});
     if (artKeys.length > 0) {
+      const artSection = document.createElement("div");
+      artSection.className = "space-y-2";
+      const artTitle = document.createElement("h4");
+      artTitle.className = "text-xs font-semibold uppercase tracking-wider text-slate-400";
+      artTitle.textContent = "Artwork";
       const strip = document.createElement("div");
-      strip.className = "artwork-strip";
+      strip.className = "flex gap-3 overflow-x-auto pb-1";
       for (const key of artKeys) {
         const fig = document.createElement("figure");
-        fig.className = "art-card";
+        fig.className = "m-0 shrink-0 rounded-xl border border-slate-800 bg-slate-950/70 p-2 text-center";
+        const isLogo = key.toLowerCase() === "logo";
         const img = document.createElement("img");
         img.src = `/api/artwork?path=${encodeURIComponent(item.artwork[key])}`;
         img.alt = `${item.title} ${key}`;
         img.loading = "lazy";
-        img.width = 120;
-        img.height = 90;
+        img.width = isLogo ? 140 : 120;
+        img.height = 84;
+        img.className =
+          "block w-[132px] h-[84px] rounded-lg " +
+          (isLogo ? "object-contain p-2 art-matte" : "object-cover bg-slate-900");
         const cap = document.createElement("figcaption");
+        cap.className = "mt-1.5 text-[11px] font-medium text-slate-400 capitalize";
         cap.textContent = key;
         fig.append(img, cap);
         strip.appendChild(fig);
       }
-      els.detailContent.appendChild(strip);
+      artSection.append(artTitle, strip);
+      els.detailContent.appendChild(artSection);
     }
 
     if (item.issues && item.issues.length > 0) {
+      const sec = document.createElement("div");
+      sec.className = "space-y-2";
       const h4 = document.createElement("h4");
+      h4.className = "text-xs font-semibold uppercase tracking-wider text-slate-400";
       h4.textContent = "Collection issues";
-      els.detailContent.appendChild(h4);
-      els.detailContent.appendChild(renderIssueList(item.issues));
+      sec.append(h4, renderIssueList(item.issues, { itemId: item.id, seasonName: null, unitId: null }));
+      els.detailContent.appendChild(sec);
     }
 
     if (item.seasons && item.seasons.length > 0) {
+      const seasonStack = document.createElement("div");
+      seasonStack.className = "space-y-3";
       for (const season of item.seasons) {
         const det = document.createElement("details");
-        det.className = "season-block";
+        det.className = "season-block rounded-2xl border border-slate-800 bg-slate-950/50 px-4 py-3";
         det.open = season.units.length <= 12;
+
         const sum = document.createElement("summary");
-        sum.textContent = `${season.name} (${season.units.length} episode(s))`;
+        sum.className = "flex items-center justify-between gap-2 cursor-pointer select-none";
+        const sumLeft = document.createElement("div");
+        sumLeft.className = "flex items-center gap-2";
+        sumLeft.appendChild(makeIcon("chevron-right", "chevron-icon w-4 h-4 text-slate-400"));
+        const unitLabel = item.media_type === "music" ? "track(s)" : "episode(s)";
+        const sumText = document.createElement("span");
+        sumText.className = "text-sm font-semibold text-white";
+        sumText.textContent = `${season.name}`;
+        sumLeft.append(sumText, makePill(`${season.units.length} ${unitLabel}`, "neutral"));
+        sum.appendChild(sumLeft);
         det.appendChild(sum);
-        if (season.issues && season.issues.length > 0) {
-          det.appendChild(renderIssueList(season.issues));
+
+        if (season.name !== "(root)") {
+          const isMusic = item.media_type === "music";
+          const nfoFile = isMusic ? "album.nfo" : "season.nfo";
+          const rootTag = isMusic ? "album" : "season";
+          const seasonActions = document.createElement("div");
+          seasonActions.className = "flex flex-wrap gap-2 mt-3";
+          const seasonNfoBtn = document.createElement("button");
+          seasonNfoBtn.type = "button";
+          seasonNfoBtn.className = "inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-semibold text-indigo-200 transition";
+          seasonNfoBtn.append(
+            makeIcon("file-code-2", "w-3.5 h-3.5"),
+            document.createTextNode(season.nfo_path ? `Edit ${nfoFile}` : `Create ${nfoFile}`)
+          );
+          seasonNfoBtn.addEventListener("click", () =>
+            openNfoDialog(
+              season.nfo_path || `${season.dir_path}/${nfoFile}`,
+              rootTag,
+              item.id,
+              null
+            )
+          );
+          seasonActions.appendChild(seasonNfoBtn);
+          det.appendChild(seasonActions);
         }
+
+        if (season.issues && season.issues.length > 0) {
+          const issueWrap = document.createElement("div");
+          issueWrap.className = "mt-3";
+          issueWrap.appendChild(
+            renderIssueList(season.issues, {
+              itemId: item.id,
+              seasonName: season.name,
+              unitId: null,
+            })
+          );
+          det.appendChild(issueWrap);
+        }
+
         for (const unit of season.units) {
           det.appendChild(renderUnitCard(item, unit));
         }
-        els.detailContent.appendChild(det);
+        seasonStack.appendChild(det);
       }
+      els.detailContent.appendChild(seasonStack);
     } else if (item.units && item.units.length > 0) {
+      const wrap = document.createElement("div");
+      wrap.className = "rounded-2xl border border-slate-800 bg-slate-950/50 px-4 py-3";
       const h4 = document.createElement("h4");
+      h4.className = "text-xs font-semibold uppercase tracking-wider text-slate-400";
       h4.textContent = item.media_type === "music-videos" ? "Music videos" : "Media files";
-      els.detailContent.appendChild(h4);
+      wrap.appendChild(h4);
       for (const unit of item.units) {
-        els.detailContent.appendChild(renderUnitCard(item, unit));
+        wrap.appendChild(renderUnitCard(item, unit));
       }
+      els.detailContent.appendChild(wrap);
     }
+    refreshIcons();
   }
 
   async function loadState() {
@@ -426,6 +756,7 @@
     els.btnRescanLib.disabled = false;
     els.btnFixLib.disabled = false;
     renderLibraries();
+    renderLibraryStats(detail);
     renderItems();
     renderDetail();
   }
@@ -439,18 +770,90 @@
     renderDetail();
   }
 
-  async function openAutofixPlan(itemId, unitId) {
+  function getSelectedActionIndices() {
+    const indices = [];
+    for (const cb of els.confirmActions.querySelectorAll("input.action-checkbox")) {
+      if (cb.checked) indices.push(Number(cb.dataset.index));
+    }
+    return indices;
+  }
+
+  function updateConfirmSelectionUI() {
+    const total = state.pendingPlan ? state.pendingPlan.actions.length : 0;
+    const selected = getSelectedActionIndices().length;
+    els.confirmSelectedCount.textContent = `${selected} of ${total} selected`;
+    els.confirmApplyBtn.disabled = selected === 0;
+    els.confirmApplyBtn.textContent =
+      selected === total ? `Apply all (${selected})` : `Apply selected (${selected})`;
+  }
+
+  async function openAutofixPlan(itemId, unitId, fixKind = null, seasonName = null) {
     clearNotice();
+    const payload = {
+      library_id: state.activeLibId,
+      item_id: itemId,
+      unit_id: unitId,
+      fix_kind: fixKind,
+      season_name: seasonName,
+    };
     try {
       const plan = await api("/api/plan/autofix", {
         method: "POST",
+        body: JSON.stringify(payload),
+      });
+      state.pendingPlanRequest = { mode: "autofix", payload };
+      showPlanDialog(plan);
+    } catch (err) {
+      showNotice(err.message, "error");
+    }
+  }
+
+  async function applySingleAction(index) {
+    if (!state.pendingPlanId) return;
+    const planId = state.pendingPlanId;
+    const req = state.pendingPlanRequest;
+    const prevItemId = state.activeItemDetail ? state.activeItemDetail.id : null;
+    try {
+      const res = await api("/api/plan/apply", {
+        method: "POST",
         body: JSON.stringify({
-          library_id: state.activeLibId,
-          item_id: itemId,
-          unit_id: unitId,
+          plan_id: planId,
+          action_indices: [index],
+          refresh_jellyfin: els.confirmRefreshJf.checked,
         }),
       });
-      showPlanDialog(plan);
+      await loadState();
+      if (state.activeLibId) await selectLibrary(state.activeLibId);
+      if (prevItemId && state.activeLibId) {
+        try {
+          await selectItem(prevItemId);
+        } catch {
+          // Item folder may have been renamed; selection is cleared.
+        }
+      }
+      const msg = `Applied ${res.applied} action(s).`
+        + (res.arr_synced.length ? ` Synced: ${res.arr_synced.join(", ")}.` : "")
+        + (res.jellyfin_refreshed ? " Jellyfin refreshed." : "")
+        + (res.errors.length ? ` Errors: ${res.errors.join("; ")}` : "");
+      showNotice(msg, res.errors.length ? "error" : "ok");
+
+      if (req && req.mode === "autofix") {
+        const nextPlan = await api("/api/plan/autofix", {
+          method: "POST",
+          body: JSON.stringify(req.payload),
+        });
+        if (nextPlan.actions.length === 0) {
+          state.pendingPlanId = null;
+          state.pendingPlan = null;
+          els.confirmDialog.close("cancel");
+        } else {
+          showPlanDialog(nextPlan);
+        }
+      } else {
+        state.pendingPlanId = null;
+        state.pendingPlan = null;
+        els.confirmDialog.close("cancel");
+      }
     } catch (err) {
       showNotice(err.message, "error");
     }
@@ -458,6 +861,7 @@
 
   function showPlanDialog(plan) {
     state.pendingPlanId = plan.plan_id;
+    state.pendingPlan = plan;
     els.confirmScope.textContent = `Scope: ${plan.scope} (${plan.actions.length} action(s))`;
     els.confirmActions.replaceChildren();
     if (plan.warnings && plan.warnings.length > 0) {
@@ -468,49 +872,97 @@
     }
 
     if (plan.actions.length === 0) {
+      els.confirmToolbar.hidden = true;
       const li = document.createElement("li");
-      li.className = "muted";
+      li.className = "py-6 text-center text-sm text-slate-400 rounded-xl border border-dashed border-slate-800";
       li.textContent = "No fixable actions needed for this selection.";
       els.confirmActions.appendChild(li);
       els.confirmApplyBtn.disabled = true;
+      els.confirmApplyBtn.textContent = "Confirm and apply";
     } else {
-      els.confirmApplyBtn.disabled = false;
-      for (const action of plan.actions) {
+      els.confirmToolbar.hidden = false;
+      plan.actions.forEach((action, idx) => {
         const li = document.createElement("li");
-        li.className = "action-card";
-        const type = document.createElement("div");
-        type.className = "action-type";
-        type.textContent = action.action_type;
+        li.className = "rounded-xl border border-slate-800 bg-slate-950/70 p-3 space-y-1.5";
+
+        const head = document.createElement("div");
+        head.className = "flex items-center justify-between gap-2";
+
+        const checkLabel = document.createElement("label");
+        checkLabel.className = "inline-flex items-center gap-2 cursor-pointer select-none";
+        const cb = document.createElement("input");
+        cb.type = "checkbox";
+        cb.className = "action-checkbox h-4 w-4 rounded border-slate-600 bg-slate-950 text-indigo-500 focus:ring-indigo-500";
+        cb.dataset.index = String(idx);
+        cb.checked = true;
+        cb.addEventListener("change", updateConfirmSelectionUI);
+        checkLabel.append(cb, makePill(action.action_type, "info"));
+
+        const applyOneBtn = document.createElement("button");
+        applyOneBtn.type = "button";
+        applyOneBtn.className = "inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-600/20 hover:bg-emerald-600/35 border border-emerald-500/40 text-xs font-semibold text-emerald-200 transition";
+        applyOneBtn.append(makeIcon("check", "w-3 h-3"), document.createTextNode("Apply this"));
+        applyOneBtn.addEventListener("click", () => applySingleAction(idx));
+
+        head.append(checkLabel, applyOneBtn);
+
         const desc = document.createElement("div");
+        desc.className = "text-sm font-medium text-slate-100";
         desc.textContent = action.description;
-        li.append(type, desc);
+        li.append(head, desc);
+
         if (action.src) {
           const s = document.createElement("div");
-          s.className = "mono muted";
+          s.className = "font-mono text-[11px] text-red-300/80 break-all";
           s.textContent = `From: ${action.src}`;
           li.appendChild(s);
         }
         if (action.dst) {
           const d = document.createElement("div");
-          d.className = "mono";
+          d.className = "font-mono text-[11px] text-emerald-300/90 break-all";
           d.textContent = `To: ${action.dst}`;
           li.appendChild(d);
         }
         if (action.xml_preview) {
           const pre = document.createElement("pre");
-          pre.className = "diff-box";
-          const code = document.createElement("code");
-          code.textContent = action.xml_preview;
-          pre.appendChild(code);
+          pre.className = "mt-2 rounded-lg border border-slate-800 bg-slate-950 p-2.5 font-mono text-[11px] overflow-auto max-h-48";
+          pre.appendChild(document.createElement("code"));
+          renderDiffLines(pre, action.xml_preview);
           li.appendChild(pre);
         }
         els.confirmActions.appendChild(li);
-      }
+      });
+      updateConfirmSelectionUI();
     }
     els.confirmRefreshJf.checked = Boolean(
       state.services && state.services.jellyfin && state.services.jellyfin.configured
     );
-    els.confirmDialog.showModal();
+    refreshIcons();
+    if (!els.confirmDialog.open) {
+      els.confirmDialog.showModal();
+    }
+  }
+
+  async function openTagsDialog(path) {
+    if (!path) return;
+    state.tagsContext = { path };
+    els.tagsPathLabel.textContent = path;
+    try {
+      const meta = await api(`/api/tags?path=${encodeURIComponent(path)}`);
+      document.getElementById("tags-field-title").value = meta.title || "";
+      document.getElementById("tags-field-date").value = meta.date || "";
+      document.getElementById("tags-field-artists").value = (meta.artists || []).join("; ");
+      document.getElementById("tags-field-albumartists").value = (meta.albumartists || []).join("; ");
+      document.getElementById("tags-field-album").value = meta.album || "";
+      document.getElementById("tags-field-track-num").value = meta.track_number ?? "";
+      document.getElementById("tags-field-track-total").value = meta.track_total ?? "";
+      document.getElementById("tags-field-disc-num").value = meta.disc_number ?? "";
+      document.getElementById("tags-field-disc-total").value = meta.disc_total ?? "";
+      document.getElementById("tags-field-genres").value = (meta.genres || []).join(", ");
+      els.tagsDialog.showModal();
+    } catch (err) {
+      showNotice(err.message, "error");
+    }
   }
 
   function openRenameDialog(item, unit) {
@@ -673,18 +1125,34 @@
       });
     }
 
+    els.confirmSelectAll.addEventListener("click", () => {
+      for (const cb of els.confirmActions.querySelectorAll("input.action-checkbox")) {
+        cb.checked = true;
+      }
+      updateConfirmSelectionUI();
+    });
+    els.confirmSelectNone.addEventListener("click", () => {
+      for (const cb of els.confirmActions.querySelectorAll("input.action-checkbox")) {
+        cb.checked = false;
+      }
+      updateConfirmSelectionUI();
+    });
+
     els.confirmCloseX.addEventListener("click", () => els.confirmDialog.close("cancel"));
     els.confirmDialog.addEventListener("close", async () => {
       const choice = els.confirmDialog.returnValue;
       els.confirmDialog.returnValue = "";
       if (choice !== "confirm" || !state.pendingPlanId) return;
       const planId = state.pendingPlanId;
+      const selectedIndices = getSelectedActionIndices();
       state.pendingPlanId = null;
+      state.pendingPlan = null;
       try {
         const res = await api("/api/plan/apply", {
           method: "POST",
           body: JSON.stringify({
             plan_id: planId,
+            action_indices: selectedIndices,
             refresh_jellyfin: els.confirmRefreshJf.checked,
           }),
         });
@@ -720,7 +1188,7 @@
         els.nfoRawTextarea.value = res.xml;
         setNfoTab("raw");
         els.nfoDiffPreview.hidden = false;
-        els.nfoDiffPreview.querySelector("code").textContent = res.diff || "(no changes)";
+        renderDiffLines(els.nfoDiffPreview, res.diff);
       } catch (err) {
         showNotice(err.message, "error");
       }
@@ -732,7 +1200,7 @@
           body: JSON.stringify(readNfoPayload()),
         });
         els.nfoDiffPreview.hidden = false;
-        els.nfoDiffPreview.querySelector("code").textContent = res.diff || "(no changes)";
+        renderDiffLines(els.nfoDiffPreview, res.diff);
       } catch (err) {
         showNotice(err.message, "error");
       }
@@ -762,6 +1230,44 @@
       }
     });
 
+    els.tagsCloseX.addEventListener("click", () => els.tagsDialog.close());
+    els.tagsCancelBtn.addEventListener("click", () => els.tagsDialog.close());
+    els.tagsSaveBtn.addEventListener("click", async () => {
+      try {
+        await api("/api/tags/save", {
+          method: "POST",
+          body: JSON.stringify({
+            path: state.tagsContext.path,
+            library_id: state.activeLibId,
+            refresh_jellyfin: Boolean(
+              state.services && state.services.jellyfin && state.services.jellyfin.configured
+            ),
+            fields: {
+              title: document.getElementById("tags-field-title").value,
+              date: document.getElementById("tags-field-date").value,
+              artists: document.getElementById("tags-field-artists").value,
+              albumartists: document.getElementById("tags-field-albumartists").value,
+              album: document.getElementById("tags-field-album").value,
+              track_number: document.getElementById("tags-field-track-num").value,
+              track_total: document.getElementById("tags-field-track-total").value,
+              disc_number: document.getElementById("tags-field-disc-num").value,
+              disc_total: document.getElementById("tags-field-disc-total").value,
+              genres: document.getElementById("tags-field-genres").value,
+            },
+          }),
+        });
+        els.tagsDialog.close();
+        if (state.activeLibId && state.activeItemDetail) {
+          const itemId = state.activeItemDetail.id;
+          await selectLibrary(state.activeLibId);
+          await selectItem(itemId);
+        }
+        showNotice("Saved audio tags.", "ok");
+      } catch (err) {
+        showNotice(err.message, "error");
+      }
+    });
+
     els.renameCloseX.addEventListener("click", () => els.renameDialog.close());
     els.renameCancelBtn.addEventListener("click", () => els.renameDialog.close());
     els.renamePreviewBtn.addEventListener("click", async () => {
@@ -776,6 +1282,7 @@
             new_stem: els.renameStemInput.value,
           }),
         });
+        state.pendingPlanRequest = { mode: "rename", payload: null };
         els.renameDialog.close();
         showPlanDialog(plan);
       } catch (err) {
@@ -786,5 +1293,6 @@
 
   setupLightDismissFallback();
   bindEvents();
+  refreshIcons();
   loadState().catch((err) => showNotice(err.message, "error"));
 })();

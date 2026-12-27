@@ -1,154 +1,250 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" class="dark">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>HomeTheater Metadata Handler</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script defer src="https://unpkg.com/lucide@0.469.0/dist/umd/lucide.min.js"></script>
   <link rel="stylesheet" href="/static/app.css">
   <script defer src="/static/app.js"></script>
 </head>
-<body>
-  <header class="app-header">
-    <div class="brand">
-      <h1>HomeTheater Metadata Handler</h1>
-      <div id="service-status" class="status-pills" aria-label="Service connection status"></div>
-    </div>
-    <div class="header-actions">
-      <button type="button" id="btn-rescan-all" class="btn btn-secondary">Rescan all</button>
-      <button type="button" id="btn-refresh-jellyfin" class="btn btn-primary">Refresh Jellyfin</button>
+<body class="min-h-screen text-slate-100 font-sans antialiased">
+  <div id="toast-stack" class="fixed top-4 right-4 z-50 flex flex-col gap-2 max-w-sm w-full pointer-events-none" aria-live="polite"></div>
+
+  <header class="sticky top-0 z-30 border-b border-slate-800/80 bg-slate-950/80 backdrop-blur-md">
+    <div class="max-w-[1600px] mx-auto px-4 sm:px-6 py-3.5 flex flex-wrap items-center justify-between gap-4">
+      <div class="flex items-center gap-3 min-w-0">
+        <div class="h-10 w-10 rounded-xl bg-indigo-500/15 border border-indigo-400/30 text-indigo-300 grid place-items-center shrink-0">
+          <i data-lucide="clapperboard" class="w-5 h-5" aria-hidden="true"></i>
+        </div>
+        <div class="min-w-0">
+          <h1 class="text-lg sm:text-xl font-bold tracking-tight text-white truncate">HomeTheater Metadata Handler</h1>
+          <div id="service-status" class="flex flex-wrap items-center gap-1.5 mt-1" aria-label="Service connection status"></div>
+        </div>
+      </div>
+      <div class="flex flex-wrap items-center gap-2">
+        <button type="button" id="btn-rescan-all" class="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-slate-800/90 hover:bg-slate-700 border border-slate-700/80 text-xs font-semibold text-slate-100 transition disabled:opacity-45 disabled:cursor-not-allowed">
+          <i data-lucide="refresh-cw" class="w-3.5 h-3.5" aria-hidden="true"></i>
+          <span>Rescan all</span>
+        </button>
+        <button type="button" id="btn-refresh-jellyfin" class="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 border border-indigo-500/50 text-xs font-semibold text-white shadow-lg shadow-indigo-950/40 transition disabled:opacity-45 disabled:cursor-not-allowed">
+          <i data-lucide="sparkles" class="w-3.5 h-3.5" aria-hidden="true"></i>
+          <span>Refresh Jellyfin</span>
+        </button>
+      </div>
     </div>
   </header>
 
-  <div class="app-shell">
-    <aside class="sidebar" aria-label="Libraries">
+  <div class="max-w-[1600px] mx-auto px-4 sm:px-6 py-5 grid grid-cols-1 lg:grid-cols-[260px_minmax(0,1fr)] gap-5 items-start">
+    <aside class="lg:sticky lg:top-[84px] rounded-2xl bg-slate-900/75 border border-slate-800/80 p-3.5 shadow-xl shadow-slate-950/30" aria-label="Libraries">
       <nav aria-label="Configured media libraries">
-        <h2>Libraries</h2>
-        <ul id="library-list" class="library-list"></ul>
+        <h2 class="px-2 pb-2.5 text-[11px] font-semibold uppercase tracking-wider text-slate-400">Libraries</h2>
+        <ul id="library-list" class="space-y-1.5"></ul>
       </nav>
     </aside>
 
-    <main class="workspace">
-      <section class="toolbar" aria-label="Library controls">
-        <div class="toolbar-title">
-          <h2 id="active-library-title">Select a library</h2>
-          <p id="active-library-path" class="muted mono"></p>
+    <main class="min-w-0 space-y-4">
+      <section class="rounded-2xl bg-slate-900/75 border border-slate-800/80 p-4 sm:p-5 shadow-xl shadow-slate-950/30 space-y-4" aria-label="Library controls">
+        <div class="flex flex-wrap items-start justify-between gap-3">
+          <div class="min-w-0">
+            <h2 id="active-library-title" class="text-xl font-bold text-white tracking-tight truncate">Select a library</h2>
+            <p id="active-library-path" class="mt-0.5 font-mono text-xs text-slate-400 break-all"></p>
+          </div>
+          <div class="flex flex-wrap items-center gap-2 shrink-0">
+            <button type="button" id="btn-rescan-lib" class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-semibold text-slate-100 transition disabled:opacity-45 disabled:cursor-not-allowed" disabled>
+              <i data-lucide="folder-sync" class="w-3.5 h-3.5" aria-hidden="true"></i>
+              <span>Rescan library</span>
+            </button>
+            <button type="button" id="btn-fix-lib" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-500/40 text-xs font-semibold text-emerald-200 transition disabled:opacity-45 disabled:cursor-not-allowed" disabled>
+              <i data-lucide="wand-2" class="w-3.5 h-3.5" aria-hidden="true"></i>
+              <span>Preview library autofix</span>
+            </button>
+          </div>
         </div>
-        <div class="toolbar-actions">
-          <button type="button" id="btn-rescan-lib" class="btn btn-secondary" disabled>Rescan library</button>
-          <button type="button" id="btn-fix-lib" class="btn btn-accent" disabled>Preview library autofix</button>
-        </div>
+
+        <div id="library-stats" class="grid grid-cols-2 sm:grid-cols-4 gap-2.5" aria-label="Library health summary"></div>
+
+        <search class="flex flex-col sm:flex-row sm:items-center gap-3 pt-1">
+          <div class="relative flex-1 min-w-0">
+            <label for="search-input" class="sr-only">Filter items</label>
+            <i data-lucide="search" class="w-4 h-4 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" aria-hidden="true"></i>
+            <input type="search" id="search-input" placeholder="Search title, folder, or IMDb ID..." class="w-full pl-9 pr-3.5 py-2 rounded-xl bg-slate-950/80 border border-slate-800 text-sm text-slate-100 placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500">
+          </div>
+          <div class="inline-flex flex-wrap bg-slate-950/80 border border-slate-800 rounded-xl p-1 gap-1 w-fit shrink-0" role="group" aria-label="Severity filter">
+            <button type="button" class="chip is-active px-3 py-1.5 rounded-lg text-xs font-semibold transition" data-filter="all">All</button>
+            <button type="button" class="chip px-3 py-1.5 rounded-lg text-xs font-semibold transition" data-filter="errors">Errors</button>
+            <button type="button" class="chip px-3 py-1.5 rounded-lg text-xs font-semibold transition" data-filter="warnings">Warnings</button>
+            <button type="button" class="chip px-3 py-1.5 rounded-lg text-xs font-semibold transition" data-filter="healthy">Healthy</button>
+          </div>
+        </search>
       </section>
 
-      <search class="filter-bar">
-        <label for="search-input" class="sr-only">Filter items</label>
-        <input type="search" id="search-input" placeholder="Search title, folder, or IMDb ID...">
-        <div class="filter-chips" role="group" aria-label="Severity filter">
-          <button type="button" class="chip is-active" data-filter="all">All</button>
-          <button type="button" class="chip" data-filter="errors">Errors</button>
-          <button type="button" class="chip" data-filter="warnings">Warnings</button>
-          <button type="button" class="chip" data-filter="healthy">Healthy</button>
-        </div>
-      </search>
-
-      <div id="notice-banner" class="notice" hidden aria-live="polite"></div>
-
-      <div class="content-grid">
-        <section class="panel list-panel" aria-labelledby="collection-heading">
-          <h3 id="collection-heading">Items</h3>
-          <ul id="item-list" class="item-list"></ul>
+      <div class="grid grid-cols-1 xl:grid-cols-[340px_minmax(0,1fr)] gap-4 items-start">
+        <section class="rounded-2xl bg-slate-900/75 border border-slate-800/80 p-3.5 shadow-xl shadow-slate-950/30" aria-labelledby="collection-heading">
+          <div class="flex items-center justify-between px-1 pb-2.5">
+            <h3 id="collection-heading" class="text-xs font-semibold uppercase tracking-wider text-slate-400">Items</h3>
+            <span id="item-count-badge" class="text-[11px] font-mono text-slate-500 tabular-nums"></span>
+          </div>
+          <ul id="item-list" class="pane-scroll space-y-1.5 max-h-[68vh] overflow-y-auto pr-1"></ul>
         </section>
 
-        <section class="panel detail-panel" aria-labelledby="detail-heading">
-          <div id="detail-empty" class="empty-state">
-            <h3 id="detail-heading">No item selected</h3>
-            <p class="muted">Pick a show, movie, or artist to inspect files, artwork, and NFO metadata.</p>
+        <section class="rounded-2xl bg-slate-900/75 border border-slate-800/80 p-4 sm:p-5 shadow-xl shadow-slate-950/30 min-w-0" aria-labelledby="detail-heading">
+          <div id="detail-empty" class="py-16 px-4 text-center space-y-2">
+            <div class="h-12 w-12 mx-auto rounded-2xl bg-slate-800/80 border border-slate-700/70 text-slate-400 grid place-items-center">
+              <i data-lucide="folder-search" class="w-6 h-6" aria-hidden="true"></i>
+            </div>
+            <h3 id="detail-heading" class="text-base font-semibold text-slate-200">No item selected</h3>
+            <p class="text-sm text-slate-400 max-w-sm mx-auto">Pick a show, movie, artist, or album on the left to inspect files, artwork, tags, and NFO metadata.</p>
           </div>
-          <div id="detail-content" hidden></div>
+          <div id="detail-content" class="space-y-5" hidden></div>
         </section>
       </div>
     </main>
   </div>
 
-  <dialog id="confirm-dialog" closedby="any" aria-labelledby="confirm-title">
-    <div class="dialog-header">
-      <h1 id="confirm-title">Preview changes</h1>
-      <button type="button" id="confirm-close-x" class="btn-icon" aria-label="Close dialog">X</button>
+  <dialog id="confirm-dialog" closedby="any" aria-labelledby="confirm-title" class="w-[min(880px,94vw)] max-h-[90vh] overflow-y-auto rounded-2xl bg-slate-900 text-slate-100 border border-slate-700/80 p-5 sm:p-6 shadow-2xl">
+    <div class="flex items-start justify-between gap-4 pb-3 border-b border-slate-800">
+      <div>
+        <h1 id="confirm-title" class="text-lg font-bold text-white">Preview changes</h1>
+        <p id="confirm-scope" class="text-xs text-slate-400 mt-0.5"></p>
+      </div>
+      <button type="button" id="confirm-close-x" class="h-8 w-8 rounded-lg border border-slate-700/80 bg-slate-800/80 hover:bg-slate-700 text-slate-300 grid place-items-center shrink-0" aria-label="Close dialog">
+        <i data-lucide="x" class="w-4 h-4" aria-hidden="true"></i>
+      </button>
     </div>
-    <p id="confirm-scope" class="muted"></p>
-    <div id="confirm-warnings" class="dialog-warnings" hidden></div>
-    <ul id="confirm-actions" class="action-list"></ul>
-    <label class="checkbox-row">
-      <input type="checkbox" id="confirm-refresh-jf" checked>
+
+    <div id="confirm-warnings" class="mt-3 rounded-xl border border-amber-500/35 bg-amber-500/10 px-3.5 py-2.5 text-xs text-amber-200" hidden></div>
+
+    <div id="confirm-toolbar" class="mt-4 mb-2.5 flex flex-wrap items-center justify-between gap-2" hidden>
+      <div class="flex items-center gap-2">
+        <button type="button" id="confirm-select-all" class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-semibold text-slate-200 transition">Select all</button>
+        <button type="button" id="confirm-select-none" class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-semibold text-slate-200 transition">Select none</button>
+      </div>
+      <span id="confirm-selected-count" class="text-xs font-mono text-slate-400 tabular-nums"></span>
+    </div>
+
+    <ul id="confirm-actions" class="space-y-2.5"></ul>
+
+    <label class="mt-4 flex items-center gap-2.5 text-sm text-slate-300 select-none cursor-pointer">
+      <input type="checkbox" id="confirm-refresh-jf" checked class="h-4 w-4 rounded border-slate-600 bg-slate-950 text-indigo-500 focus:ring-indigo-500">
       <span>Refresh Jellyfin library after applying</span>
     </label>
-    <form method="dialog" class="dialog-footer">
-      <button type="submit" value="cancel" class="btn btn-secondary" autofocus>Cancel</button>
-      <button type="submit" value="confirm" id="confirm-apply-btn" class="btn btn-primary">Confirm and apply</button>
+
+    <form method="dialog" class="mt-5 pt-4 border-t border-slate-800 flex flex-wrap justify-end gap-2">
+      <button type="submit" value="cancel" class="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-semibold text-slate-200 transition" autofocus>Cancel</button>
+      <button type="submit" value="confirm" id="confirm-apply-btn" class="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-xs font-semibold text-white shadow-lg shadow-emerald-950/40 transition disabled:opacity-45 disabled:cursor-not-allowed">Confirm and apply</button>
     </form>
   </dialog>
 
-  <dialog id="nfo-dialog" closedby="any" aria-labelledby="nfo-title">
-    <div class="dialog-header">
-      <h1 id="nfo-title">Edit NFO metadata</h1>
-      <button type="button" id="nfo-close-x" class="btn-icon" aria-label="Close NFO editor">X</button>
-    </div>
-    <p id="nfo-path-label" class="muted mono"></p>
-    <div class="tab-row" role="tablist" aria-label="Editor mode">
-      <button type="button" class="tab-btn is-active" data-tab="structured" role="tab" aria-selected="true">Structured</button>
-      <button type="button" class="tab-btn" data-tab="raw" role="tab" aria-selected="false">Raw XML</button>
-      <button type="button" class="btn btn-secondary" id="btn-nfo-populate">Fill from source</button>
+  <dialog id="nfo-dialog" closedby="any" aria-labelledby="nfo-title" class="w-[min(880px,94vw)] max-h-[90vh] overflow-y-auto rounded-2xl bg-slate-900 text-slate-100 border border-slate-700/80 p-5 sm:p-6 shadow-2xl">
+    <div class="flex items-start justify-between gap-4 pb-3 border-b border-slate-800">
+      <div class="min-w-0">
+        <h1 id="nfo-title" class="text-lg font-bold text-white">Edit NFO metadata</h1>
+        <p id="nfo-path-label" class="mt-0.5 font-mono text-xs text-slate-400 break-all"></p>
+      </div>
+      <button type="button" id="nfo-close-x" class="h-8 w-8 rounded-lg border border-slate-700/80 bg-slate-800/80 hover:bg-slate-700 text-slate-300 grid place-items-center shrink-0" aria-label="Close NFO editor">
+        <i data-lucide="x" class="w-4 h-4" aria-hidden="true"></i>
+      </button>
     </div>
 
-    <div id="nfo-structured-panel" class="nfo-form">
-      <div class="field-grid">
-        <label>Title <input type="text" id="nfo-field-title"></label>
-        <label>Sort title <input type="text" id="nfo-field-sort-title"></label>
-        <label>Year <input type="text" id="nfo-field-year"></label>
-        <label>Aired / premiered <input type="text" id="nfo-field-aired" placeholder="YYYY-MM-DD"></label>
-        <label>Season <input type="text" id="nfo-field-season"></label>
-        <label>Episode <input type="text" id="nfo-field-episode"></label>
-        <label>IMDb ID <input type="text" id="nfo-field-imdb"></label>
-        <label>TMDB ID <input type="text" id="nfo-field-tmdb"></label>
-        <label>TVDB ID <input type="text" id="nfo-field-tvdb"></label>
-        <label>YouTube ID <input type="text" id="nfo-field-youtube"></label>
-        <label>Studio <input type="text" id="nfo-field-studio"></label>
-        <label>Genres (comma separated) <input type="text" id="nfo-field-genres"></label>
-        <label class="field-span">Tags (comma separated) <input type="text" id="nfo-field-tags"></label>
-        <label class="field-span">Plot <textarea id="nfo-field-plot" rows="4"></textarea></label>
+    <div class="mt-4 flex flex-wrap items-center justify-between gap-2">
+      <div class="inline-flex bg-slate-950/80 border border-slate-800 rounded-xl p-1 gap-1" role="tablist" aria-label="Editor mode">
+        <button type="button" class="tab-btn is-active px-3 py-1.5 rounded-lg text-xs font-semibold transition" data-tab="structured" role="tab" aria-selected="true">Structured</button>
+        <button type="button" class="tab-btn px-3 py-1.5 rounded-lg text-xs font-semibold transition" data-tab="raw" role="tab" aria-selected="false">Raw XML</button>
       </div>
-      <label class="checkbox-row">
-        <input type="checkbox" id="nfo-field-lockdata">
+      <button type="button" id="btn-nfo-populate" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-semibold text-indigo-200 transition">
+        <i data-lucide="download" class="w-3.5 h-3.5" aria-hidden="true"></i>
+        <span>Fill from source</span>
+      </button>
+    </div>
+
+    <div id="nfo-structured-panel" class="mt-4 space-y-3">
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <label class="flex flex-col gap-1 text-xs font-medium text-slate-400">Title <input type="text" id="nfo-field-title" class="field-input"></label>
+        <label class="flex flex-col gap-1 text-xs font-medium text-slate-400">Sort title <input type="text" id="nfo-field-sort-title" class="field-input"></label>
+        <label class="flex flex-col gap-1 text-xs font-medium text-slate-400">Year <input type="text" id="nfo-field-year" class="field-input"></label>
+        <label class="flex flex-col gap-1 text-xs font-medium text-slate-400">Aired / premiered <input type="text" id="nfo-field-aired" placeholder="YYYY-MM-DD" class="field-input"></label>
+        <label class="flex flex-col gap-1 text-xs font-medium text-slate-400">Season <input type="text" id="nfo-field-season" class="field-input"></label>
+        <label class="flex flex-col gap-1 text-xs font-medium text-slate-400">Episode <input type="text" id="nfo-field-episode" class="field-input"></label>
+        <label class="flex flex-col gap-1 text-xs font-medium text-slate-400">IMDb ID <input type="text" id="nfo-field-imdb" class="field-input font-mono"></label>
+        <label class="flex flex-col gap-1 text-xs font-medium text-slate-400">TMDB ID <input type="text" id="nfo-field-tmdb" class="field-input font-mono"></label>
+        <label class="flex flex-col gap-1 text-xs font-medium text-slate-400">TVDB ID <input type="text" id="nfo-field-tvdb" class="field-input font-mono"></label>
+        <label class="flex flex-col gap-1 text-xs font-medium text-slate-400">YouTube ID <input type="text" id="nfo-field-youtube" class="field-input font-mono"></label>
+        <label class="flex flex-col gap-1 text-xs font-medium text-slate-400">Studio <input type="text" id="nfo-field-studio" class="field-input"></label>
+        <label class="flex flex-col gap-1 text-xs font-medium text-slate-400">Genres (comma separated) <input type="text" id="nfo-field-genres" class="field-input"></label>
+        <label class="flex flex-col gap-1 text-xs font-medium text-slate-400 sm:col-span-2">Tags (comma separated) <input type="text" id="nfo-field-tags" class="field-input"></label>
+        <label class="flex flex-col gap-1 text-xs font-medium text-slate-400 sm:col-span-2">Plot <textarea id="nfo-field-plot" rows="4" class="field-input"></textarea></label>
+      </div>
+      <label class="flex items-center gap-2.5 text-sm text-slate-300 select-none cursor-pointer">
+        <input type="checkbox" id="nfo-field-lockdata" class="h-4 w-4 rounded border-slate-600 bg-slate-950 text-indigo-500 focus:ring-indigo-500">
         <span>Lock metadata in Jellyfin (lockdata)</span>
       </label>
     </div>
 
-    <div id="nfo-raw-panel" hidden>
+    <div id="nfo-raw-panel" class="mt-4" hidden>
       <label for="nfo-raw-textarea" class="sr-only">Raw NFO XML</label>
-      <textarea id="nfo-raw-textarea" class="mono raw-xml" rows="16"></textarea>
+      <textarea id="nfo-raw-textarea" class="field-input font-mono text-xs leading-relaxed" rows="16"></textarea>
     </div>
 
-    <pre id="nfo-diff-preview" class="diff-box" role="region" aria-label="XML diff preview" tabindex="0" hidden><code></code></pre>
+    <pre id="nfo-diff-preview" class="diff-box mt-4 rounded-xl border border-slate-800 bg-slate-950 p-3 font-mono text-xs overflow-auto max-h-60" role="region" aria-label="XML diff preview" tabindex="0" hidden><code></code></pre>
 
-    <div class="dialog-footer">
-      <button type="button" id="nfo-preview-btn" class="btn btn-secondary">Preview diff</button>
-      <button type="button" id="nfo-cancel-btn" class="btn btn-secondary" autofocus>Cancel</button>
-      <button type="button" id="nfo-save-btn" class="btn btn-primary">Save NFO</button>
+    <div class="mt-5 pt-4 border-t border-slate-800 flex flex-wrap justify-end gap-2">
+      <button type="button" id="nfo-preview-btn" class="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-semibold text-slate-200 transition">Preview diff</button>
+      <button type="button" id="nfo-cancel-btn" class="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-semibold text-slate-200 transition" autofocus>Cancel</button>
+      <button type="button" id="nfo-save-btn" class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-xs font-semibold text-white shadow-lg shadow-indigo-950/40 transition">Save NFO</button>
     </div>
   </dialog>
 
-  <dialog id="rename-dialog" closedby="any" aria-labelledby="rename-title">
-    <div class="dialog-header">
-      <h1 id="rename-title">Rename bundle</h1>
-      <button type="button" id="rename-close-x" class="btn-icon" aria-label="Close rename dialog">X</button>
+  <dialog id="tags-dialog" closedby="any" aria-labelledby="tags-title" class="w-[min(720px,94vw)] max-h-[90vh] overflow-y-auto rounded-2xl bg-slate-900 text-slate-100 border border-slate-700/80 p-5 sm:p-6 shadow-2xl">
+    <div class="flex items-start justify-between gap-4 pb-3 border-b border-slate-800">
+      <div class="min-w-0">
+        <h1 id="tags-title" class="text-lg font-bold text-white">Edit audio tags</h1>
+        <p id="tags-path-label" class="mt-0.5 font-mono text-xs text-slate-400 break-all"></p>
+      </div>
+      <button type="button" id="tags-close-x" class="h-8 w-8 rounded-lg border border-slate-700/80 bg-slate-800/80 hover:bg-slate-700 text-slate-300 grid place-items-center shrink-0" aria-label="Close audio tag editor">
+        <i data-lucide="x" class="w-4 h-4" aria-hidden="true"></i>
+      </button>
     </div>
-    <p class="muted">Renaming moves the video, NFO, thumbnail, subtitles, .info.json, and .trickplay folder together.</p>
-    <div class="nfo-form">
-      <label>Folder name <input type="text" id="rename-dir-input"></label>
-      <label>File stem (no extension) <input type="text" id="rename-stem-input"></label>
+
+    <div class="mt-4 grid grid-cols-1 sm:grid-cols-2 gap-3">
+      <label class="flex flex-col gap-1 text-xs font-medium text-slate-400">Title <input type="text" id="tags-field-title" class="field-input"></label>
+      <label class="flex flex-col gap-1 text-xs font-medium text-slate-400">Date / year <input type="text" id="tags-field-date" placeholder="YYYY-MM-DD" class="field-input"></label>
+      <label class="flex flex-col gap-1 text-xs font-medium text-slate-400 sm:col-span-2">Artists (semicolon separated) <input type="text" id="tags-field-artists" class="field-input"></label>
+      <label class="flex flex-col gap-1 text-xs font-medium text-slate-400 sm:col-span-2">Album artists (semicolon separated) <input type="text" id="tags-field-albumartists" class="field-input"></label>
+      <label class="flex flex-col gap-1 text-xs font-medium text-slate-400 sm:col-span-2">Album <input type="text" id="tags-field-album" class="field-input"></label>
+      <label class="flex flex-col gap-1 text-xs font-medium text-slate-400">Track # <input type="number" id="tags-field-track-num" min="0" class="field-input tabular-nums"></label>
+      <label class="flex flex-col gap-1 text-xs font-medium text-slate-400">Total tracks <input type="number" id="tags-field-track-total" min="0" class="field-input tabular-nums"></label>
+      <label class="flex flex-col gap-1 text-xs font-medium text-slate-400">Disc # <input type="number" id="tags-field-disc-num" min="0" class="field-input tabular-nums"></label>
+      <label class="flex flex-col gap-1 text-xs font-medium text-slate-400">Total discs <input type="number" id="tags-field-disc-total" min="0" class="field-input tabular-nums"></label>
+      <label class="flex flex-col gap-1 text-xs font-medium text-slate-400 sm:col-span-2">Genres (comma separated) <input type="text" id="tags-field-genres" class="field-input"></label>
     </div>
-    <div class="dialog-footer">
-      <button type="button" id="rename-cancel-btn" class="btn btn-secondary" autofocus>Cancel</button>
-      <button type="button" id="rename-preview-btn" class="btn btn-primary">Preview rename</button>
+
+    <div class="mt-5 pt-4 border-t border-slate-800 flex flex-wrap justify-end gap-2">
+      <button type="button" id="tags-cancel-btn" class="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-semibold text-slate-200 transition" autofocus>Cancel</button>
+      <button type="button" id="tags-save-btn" class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-xs font-semibold text-white shadow-lg shadow-indigo-950/40 transition">Save tags</button>
+    </div>
+  </dialog>
+
+  <dialog id="rename-dialog" closedby="any" aria-labelledby="rename-title" class="w-[min(640px,94vw)] max-h-[90vh] overflow-y-auto rounded-2xl bg-slate-900 text-slate-100 border border-slate-700/80 p-5 sm:p-6 shadow-2xl">
+    <div class="flex items-start justify-between gap-4 pb-3 border-b border-slate-800">
+      <div>
+        <h1 id="rename-title" class="text-lg font-bold text-white">Rename bundle</h1>
+        <p class="text-xs text-slate-400 mt-0.5">Moves the video, NFO, thumbnail, subtitles, .info.json, and .trickplay folder together.</p>
+      </div>
+      <button type="button" id="rename-close-x" class="h-8 w-8 rounded-lg border border-slate-700/80 bg-slate-800/80 hover:bg-slate-700 text-slate-300 grid place-items-center shrink-0" aria-label="Close rename dialog">
+        <i data-lucide="x" class="w-4 h-4" aria-hidden="true"></i>
+      </button>
+    </div>
+
+    <div class="mt-4 space-y-3">
+      <label class="flex flex-col gap-1 text-xs font-medium text-slate-400">Folder name <input type="text" id="rename-dir-input" class="field-input font-mono"></label>
+      <label class="flex flex-col gap-1 text-xs font-medium text-slate-400">File stem (no extension) <input type="text" id="rename-stem-input" class="field-input font-mono"></label>
+    </div>
+
+    <div class="mt-5 pt-4 border-t border-slate-800 flex flex-wrap justify-end gap-2">
+      <button type="button" id="rename-cancel-btn" class="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-semibold text-slate-200 transition" autofocus>Cancel</button>
+      <button type="button" id="rename-preview-btn" class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-xs font-semibold text-white shadow-lg shadow-indigo-950/40 transition">Preview rename</button>
     </div>
   </dialog>
 </body>

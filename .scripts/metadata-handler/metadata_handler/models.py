@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal, final
 
-MediaType = Literal["sonarr", "radarr", "music-videos", "youtube"]
+MediaType = Literal["sonarr", "radarr", "music-videos", "youtube", "music"]
 Severity = Literal["error", "warning", "info"]
 SidecarKind = Literal[
     "video",
@@ -135,6 +135,61 @@ class NfoMetadata:
             "genres": list(self.genres),
             "lockdata": self.lockdata,
             "raw_xml": self.raw_xml,
+        }
+
+
+@final
+@dataclass
+class AudioTagMetadata:
+    """Embedded audio tags and stream properties read via mutagen."""
+
+    path: Path
+    title: str = ""
+    artists: list[str] = field(default_factory=list)
+    albumartists: list[str] = field(default_factory=list)
+    album: str = ""
+    date: str = ""
+    track_number: int | None = None
+    track_total: int | None = None
+    disc_number: int | None = None
+    disc_total: int | None = None
+    genres: list[str] = field(default_factory=list)
+    codec: str = ""
+    bitrate_kbps: int | None = None
+    sample_rate: int | None = None
+    bits_per_sample: int | None = None
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "path": str(self.path),
+            "title": self.title,
+            "artists": list(self.artists),
+            "albumartists": list(self.albumartists),
+            "album": self.album,
+            "date": self.date,
+            "track_number": self.track_number,
+            "track_total": self.track_total,
+            "disc_number": self.disc_number,
+            "disc_total": self.disc_total,
+            "genres": list(self.genres),
+            "codec": self.codec,
+            "bitrate_kbps": self.bitrate_kbps,
+            "sample_rate": self.sample_rate,
+            "bits_per_sample": self.bits_per_sample,
+        }
+
+    def to_media_summary(self) -> dict[str, str]:
+        bitrate = f"{self.bitrate_kbps} kbps" if self.bitrate_kbps else ""
+        rate = f"{self.sample_rate / 1000:g} kHz" if self.sample_rate else ""
+        depth = f"{self.bits_per_sample}bit" if self.bits_per_sample else ""
+        return {
+            "quality": rate,
+            "video_codec": self.codec,
+            "bit_depth": depth,
+            "hdr": "",
+            "audio_codec": bitrate,
+            "audio_channels": "",
+            "audio_languages": "",
         }
 
 
@@ -363,6 +418,7 @@ class PlanAction:
     nfo_content: str = ""
     remote_id: int | None = None
     remote_new_path: str = ""
+    fix_kind: str = ""
 
     def to_dict(self) -> dict[str, object]:
         return {
@@ -373,6 +429,7 @@ class PlanAction:
             "xml_preview": self.xml_preview,
             "remote_id": self.remote_id,
             "remote_new_path": self.remote_new_path,
+            "fix_kind": self.fix_kind,
         }
 
 

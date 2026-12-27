@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import final
 
+from metadata_handler.audio_tags import AUDIO_EXTENSIONS, AudioTagStore
 from metadata_handler.clients import (
     JellyfinClient,
     RadarrClient,
@@ -16,6 +17,7 @@ from metadata_handler.config import AppConfig
 from metadata_handler.handlers import HandlerRegistry, ScanContext
 from metadata_handler.handlers.base import load_ytdlp_info
 from metadata_handler.models import (
+    AudioTagMetadata,
     CollectionItem,
     ExecutionResult,
     FixPlan,
@@ -349,6 +351,8 @@ class LibraryService:
         *,
         item_id: str | None = None,
         unit_id: str | None = None,
+        fix_kind: str | None = None,
+        season_name: str | None = None,
     ) -> FixPlan:
         scan = self.get_scan(lib_id)
         handler = self.registry.get(scan.root.media_type)
@@ -357,12 +361,19 @@ class LibraryService:
             self._context,
             item_id=item_id,
             unit_id=unit_id,
+            fix_kind=fix_kind,
+            season_name=season_name,
         )
-        scope = (
+        base_scope = (
             f"Unit {unit_id}"
             if unit_id is not None
-            else (f"Item {item_id}" if item_id is not None else scan.root.name)
+            else (
+                f"Season {season_name}"
+                if season_name is not None
+                else (f"Item {item_id}" if item_id is not None else scan.root.name)
+            )
         )
+        scope = f"{base_scope} ({fix_kind})" if fix_kind else base_scope
         plan = FixPlanner.build_plan(
             library_id=lib_id,
             scope=scope,
@@ -396,10 +407,25 @@ class LibraryService:
         plan_id: str,
         *,
         refresh_jellyfin: bool = False,
+        action_indices: list[int] | None = None,
     ) -> ExecutionResult:
         plan = self._plans.pop(plan_id, None)
         if plan is None:
             raise HandlerError("Plan expired or not found. Preview it again.")
+        if action_indices is not None:
+            if not action_indices:
+                raise HandlerError("Select at least one action to apply.")
+            unique_indices = sorted(set(action_indices))
+            if any(idx < 0 or idx >= len(plan.actions) for idx in unique_indices):
+                raise HandlerError("One or more action indices are out of range.")
+            selected_actions = [plan.actions[idx] for idx in unique_indices]
+            plan = FixPlan(
+                plan_id=plan.plan_id,
+                library_id=plan.library_id,
+                scope=plan.scope,
+                actions=selected_actions,
+                warnings=plan.warnings,
+            )
         executor = FixExecutor(
             sonarr=self.sonarr,
             radarr=self.radarr,
@@ -408,6 +434,64 @@ class LibraryService:
         result = executor.execute(plan, refresh_jellyfin=refresh_jellyfin)
         _ = self.rescan_library(plan.library_id)
         return result
+
+    def read_audio_tags(self, raw_path: str) -> AudioTagMetadata:
+        path = self.validate_path_in_libraries(raw_path)
+        if not path.is_file() or path.suffix.lower() not in AUDIO_EXTENSIONS:
+            raise HandlerError(f"Audio file not found or unsupported: {path}")
+        return AudioTagStore.read(path)
+
+    def save_audio_tags(
+        self,
+        raw_path: str,
+        fields: dict[str, object],
+        *,
+        refresh_jellyfin: bool = False,
+    ) -> bool:
+        path = self.validate_path_in_libraries(raw_path)
+        if not path.is_file() or path.suffix.lower() not in AUDIO_EXTENSIONS:
+            raise HandlerError(f"Audio file not found or unsupported: {path}")
+
+        def _s(key: str) -> str:
+            val = fields.get(key, "")
+            return val.strip() if isinstance(val, str) else str(val).strip()
+
+        def _split_list(key: str, sep: str) -> list[str]:
+            val = fields.get(key, [])
+            if isinstance(val, list):
+                return [str(v).strip() for v in val if str(v).strip()]
+            if isinstance(val, str):
+                return [part.strip() for part in val.split(sep) if part.strip()]
+            return []
+
+        def _opt_int(key: str) -> int | None:
+            val = fields.get(key)
+            if val is None or isinstance(val, bool):
+                return None
+            if isinstance(val, int):
+                return val
+            if isinstance(val, str) and val.strip().isdigit():
+                return int(val.strip())
+            return None
+
+        meta = AudioTagMetadata(
+            path=path,
+            title=_s("title"),
+            artists=_split_list("artists", ";"),
+            albumartists=_split_list("albumartists", ";"),
+            album=_s("album"),
+            date=_s("date"),
+            track_number=_opt_int("track_number"),
+            track_total=_opt_int("track_total"),
+            disc_number=_opt_int("disc_number"),
+            disc_total=_opt_int("disc_total"),
+            genres=_split_list("genres", ","),
+        )
+        AudioTagStore.write(path, meta)
+        if refresh_jellyfin and self.jellyfin is not None:
+            self.jellyfin.refresh_library()
+            return True
+        return False
 
     def refresh_jellyfin(self) -> None:
         if self.jellyfin is None:

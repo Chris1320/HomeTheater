@@ -278,3 +278,46 @@ class NfoStore:
             lockdata=False,
         )
         return NfoStore.build_xml(meta, existing_path=nfo_path)
+
+    @staticmethod
+    def from_music_album(
+        nfo_path: Path,
+        title: str,
+        year: str,
+        albumartists: list[str],
+        genres: list[str],
+    ) -> str:
+        meta = NfoMetadata(
+            path=nfo_path,
+            root_tag="album",
+            title=title,
+            year=year,
+            genres=genres,
+            lockdata=False,
+        )
+        base_xml = NfoStore.build_xml(meta, existing_path=nfo_path)
+        root = ET.fromstring(base_xml)
+        existing_albumartists = {
+            el.text.strip().lower()
+            for el in root.findall("albumartist")
+            if el.text and el.text.strip()
+        }
+        existing_artists = {
+            el.text.strip().lower()
+            for el in root.findall("artist")
+            if el.text and el.text.strip()
+        }
+        for name in albumartists:
+            cleaned = name.strip()
+            if not cleaned:
+                continue
+            key = cleaned.lower()
+            if key not in existing_albumartists:
+                el = ET.SubElement(root, "albumartist")
+                el.text = cleaned
+                existing_albumartists.add(key)
+            if key not in existing_artists:
+                el = ET.SubElement(root, "artist")
+                el.text = cleaned
+                existing_artists.add(key)
+        return _serialize_tree(root)

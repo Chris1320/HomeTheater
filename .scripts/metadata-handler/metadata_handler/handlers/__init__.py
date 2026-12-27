@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import final
 
 from metadata_handler.handlers.base import LibraryHandler, ScanContext
+from metadata_handler.handlers.music import MusicHandler
 from metadata_handler.handlers.music_videos import MusicVideosHandler
 from metadata_handler.handlers.radarr import RadarrHandler
 from metadata_handler.handlers.sonarr import SonarrHandler
@@ -24,6 +25,7 @@ class HandlerRegistry:
             "radarr": RadarrHandler(),
             "youtube": YouTubeSeriesHandler(),
             "music-videos": MusicVideosHandler(),
+            "music": MusicHandler(),
         }
 
     def get(self, media_type: MediaType) -> LibraryHandler:
