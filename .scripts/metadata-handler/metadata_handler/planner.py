@@ -233,4 +233,5 @@ class FixExecutor:
             errors=errors,
             jellyfin_refreshed=jellyfin_refreshed,
             arr_synced=arr_synced,
+            library_id=plan.library_id,
         )

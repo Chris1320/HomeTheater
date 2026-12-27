@@ -149,6 +149,7 @@
 
   async function api(url, options = {}) {
     const res = await fetch(url, {
+      cache: "no-store",
       headers: { "Content-Type": "application/json" },
       ...options,
     });
@@ -1025,6 +1026,69 @@
     renderDetail();
   }
 
+  function findMatchingItemId(libDetail, prevItem) {
+    if (!libDetail || !prevItem || !Array.isArray(libDetail.items)) return null;
+    const items = libDetail.items;
+    const byId = items.find((it) => it.id === prevItem.id);
+    if (byId) return byId.id;
+    if (prevItem.expected_folder_name) {
+      const byExpected = items.find((it) => it.folder_name === prevItem.expected_folder_name);
+      if (byExpected) return byExpected.id;
+    }
+    if (prevItem.remote_id != null) {
+      const byRemote = items.find((it) => it.remote_id === prevItem.remote_id);
+      if (byRemote) return byRemote.id;
+    }
+    if (prevItem.imdb_id) {
+      const byImdb = items.find((it) => it.imdb_id === prevItem.imdb_id);
+      if (byImdb) return byImdb.id;
+    }
+    const byTitleYear = items.find(
+      (it) => it.title === prevItem.title && it.year === prevItem.year
+    );
+    return byTitleYear ? byTitleYear.id : null;
+  }
+
+  async function applyRefreshedState(payload, prevItem = null) {
+    if (payload && payload.services) {
+      state.services = payload.services;
+      renderServices();
+    }
+    if (payload && payload.libraries) {
+      state.libraries = payload.libraries;
+      renderLibraries();
+    }
+    if (payload && payload.library && payload.library.id === state.activeLibId) {
+      state.activeLibDetail = payload.library;
+      els.activeLibTitle.textContent = payload.library.name;
+      els.activeLibPath.textContent = payload.library.path;
+      els.btnRescanLib.disabled = false;
+      els.btnFixLib.disabled = false;
+      renderLibraryStats(payload.library);
+      renderItems();
+    } else if (state.activeLibId) {
+      const detail = await api(`/api/libraries/${encodeURIComponent(state.activeLibId)}`);
+      state.activeLibDetail = detail;
+      els.activeLibTitle.textContent = detail.name;
+      els.activeLibPath.textContent = detail.path;
+      els.btnRescanLib.disabled = false;
+      els.btnFixLib.disabled = false;
+      renderLibraries();
+      renderLibraryStats(detail);
+      renderItems();
+    }
+
+    const matchedId = findMatchingItemId(state.activeLibDetail, prevItem);
+    if (matchedId) {
+      await selectItem(matchedId);
+      return matchedId;
+    }
+    state.activeItemDetail = null;
+    renderItems();
+    renderDetail();
+    return null;
+  }
+
   async function selectItem(itemId) {
     const detail = await api(
       `/api/items/${encodeURIComponent(state.activeLibId)}/${encodeURIComponent(itemId)}`
@@ -1076,7 +1140,10 @@
     if (!state.pendingPlanId) return;
     const planId = state.pendingPlanId;
     const req = state.pendingPlanRequest;
-    const prevItemId = state.activeItemDetail ? state.activeItemDetail.id : null;
+    const prevItem = state.activeItemDetail;
+    const buttons = Array.from(els.confirmActions.querySelectorAll("button"));
+    for (const btn of buttons) btn.disabled = true;
+    els.confirmApplyBtn.disabled = true;
     try {
       const res = await api("/api/plan/apply", {
         method: "POST",
@@ -1086,15 +1153,7 @@
           refresh_jellyfin: els.confirmRefreshJf.checked,
         }),
       });
-      await loadState();
-      if (state.activeLibId) await selectLibrary(state.activeLibId);
-      if (prevItemId && state.activeLibId) {
-        try {
-          await selectItem(prevItemId);
-        } catch {
-          // Item folder may have been renamed; selection is cleared.
-        }
-      }
+      const matchedId = await applyRefreshedState(res, prevItem);
       const msg = `Applied ${res.applied} action(s).`
         + (res.arr_synced.length ? ` Synced: ${res.arr_synced.join(", ")}.` : "")
         + (res.jellyfin_refreshed ? " Jellyfin refreshed." : "")
@@ -1102,6 +1161,15 @@
       showNotice(msg, res.errors.length ? "error" : "ok");
 
       if (req && req.mode === "autofix") {
+        if (req.payload.item_id) {
+          if (!matchedId) {
+            state.pendingPlanId = null;
+            state.pendingPlan = null;
+            els.confirmDialog.close("cancel");
+            return;
+          }
+          req.payload.item_id = matchedId;
+        }
         const nextPlan = await api("/api/plan/autofix", {
           method: "POST",
           body: JSON.stringify(req.payload),
@@ -1120,6 +1188,9 @@
       }
     } catch (err) {
       showNotice(err.message, "error");
+    } finally {
+      for (const btn of buttons) btn.disabled = false;
+      updateConfirmSelectionUI();
     }
   }
 
@@ -1351,10 +1422,10 @@
 
   function bindEvents() {
     els.btnRescanAll.addEventListener("click", async () => {
+      const prevItem = state.activeItemDetail;
       try {
-        await api("/api/rescan", { method: "POST", body: "{}" });
-        await loadState();
-        if (state.activeLibId) await selectLibrary(state.activeLibId);
+        const res = await api("/api/rescan", { method: "POST", body: "{}" });
+        await applyRefreshedState(res, prevItem);
         showNotice("Rescanned all libraries.", "ok");
       } catch (err) {
         showNotice(err.message, "error");
@@ -1363,13 +1434,13 @@
 
     els.btnRescanLib.addEventListener("click", async () => {
       if (!state.activeLibId) return;
+      const prevItem = state.activeItemDetail;
       try {
         const res = await api("/api/rescan", {
           method: "POST",
           body: JSON.stringify({ library_id: state.activeLibId }),
         });
-        state.libraries = res.libraries;
-        await selectLibrary(state.activeLibId);
+        await applyRefreshedState(res, prevItem);
         showNotice("Rescanned library.", "ok");
       } catch (err) {
         showNotice(err.message, "error");
@@ -1424,8 +1495,10 @@
       if (choice !== "confirm" || !state.pendingPlanId) return;
       const planId = state.pendingPlanId;
       const selectedIndices = getSelectedActionIndices();
+      const prevItem = state.activeItemDetail;
       state.pendingPlanId = null;
       state.pendingPlan = null;
+      showNotice(`Applying ${selectedIndices.length} action(s)...`, "info");
       try {
         const res = await api("/api/plan/apply", {
           method: "POST",
@@ -1435,8 +1508,7 @@
             refresh_jellyfin: els.confirmRefreshJf.checked,
           }),
         });
-        await loadState();
-        if (state.activeLibId) await selectLibrary(state.activeLibId);
+        await applyRefreshedState(res, prevItem);
         const msg = `Applied ${res.applied} action(s).`
           + (res.arr_synced.length ? ` Synced: ${res.arr_synced.join(", ")}.` : "")
           + (res.jellyfin_refreshed ? " Jellyfin refreshed." : "")
@@ -1485,9 +1557,10 @@
       }
     });
     els.nfoSaveBtn.addEventListener("click", async () => {
+      const prevItem = state.activeItemDetail;
       try {
         const payload = readNfoPayload();
-        await api("/api/nfo/save", {
+        const res = await api("/api/nfo/save", {
           method: "POST",
           body: JSON.stringify({
             ...payload,
@@ -1498,11 +1571,7 @@
           }),
         });
         els.nfoDialog.close();
-        if (state.activeLibId && state.activeItemDetail) {
-          const itemId = state.activeItemDetail.id;
-          await selectLibrary(state.activeLibId);
-          await selectItem(itemId);
-        }
+        await applyRefreshedState(res, prevItem);
         showNotice("Saved NFO metadata.", "ok");
       } catch (err) {
         showNotice(err.message, "error");
@@ -1512,8 +1581,9 @@
     els.tagsCloseX.addEventListener("click", () => els.tagsDialog.close());
     els.tagsCancelBtn.addEventListener("click", () => els.tagsDialog.close());
     els.tagsSaveBtn.addEventListener("click", async () => {
+      const prevItem = state.activeItemDetail;
       try {
-        await api("/api/tags/save", {
+        const res = await api("/api/tags/save", {
           method: "POST",
           body: JSON.stringify({
             path: state.tagsContext.path,
@@ -1536,11 +1606,7 @@
           }),
         });
         els.tagsDialog.close();
-        if (state.activeLibId && state.activeItemDetail) {
-          const itemId = state.activeItemDetail.id;
-          await selectLibrary(state.activeLibId);
-          await selectItem(itemId);
-        }
+        await applyRefreshedState(res, prevItem);
         showNotice("Saved audio tags.", "ok");
       } catch (err) {
         showNotice(err.message, "error");

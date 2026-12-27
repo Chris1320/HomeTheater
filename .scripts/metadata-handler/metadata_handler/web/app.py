@@ -34,6 +34,12 @@ def create_app(service: LibraryService) -> Flask:
         static_folder=str(base_dir / "static"),
     )
 
+    @app.after_request
+    def _disable_api_cache(response: Response) -> Response:  # pyright: ignore[reportUnusedFunction]
+        if request.path.startswith("/api/"):
+            response.headers["Cache-Control"] = "no-store"
+        return response
+
     @app.get("/")
     def index() -> str:  # pyright: ignore[reportUnusedFunction]
         return render_template("index.html")
@@ -61,6 +67,7 @@ def create_app(service: LibraryService) -> Flask:
                     {
                         "services": service.service_status(),
                         "libraries": service.get_all_summaries(),
+                        "library": scan.to_detail_dict(),
                         "rescanned": scan.to_summary_dict(),
                     }
                 )
@@ -138,9 +145,16 @@ def create_app(service: LibraryService) -> Flask:
                 fields=fields,
                 refresh_jellyfin=refresh,
             )
+            payload: dict[str, object] = {
+                "ok": True,
+                "jellyfin_refreshed": refreshed,
+            }
             if lib_id:
-                _ = service.rescan_library(lib_id)
-            return jsonify({"ok": True, "jellyfin_refreshed": refreshed})
+                scan = service.rescan_library(lib_id)
+                payload["services"] = service.service_status()
+                payload["libraries"] = service.get_all_summaries()
+                payload["library"] = scan.to_detail_dict()
+            return jsonify(payload)
         except (HandlerError, PayloadError) as exc:
             return _err(str(exc), 400)
 
@@ -220,7 +234,12 @@ def create_app(service: LibraryService) -> Flask:
                 refresh_jellyfin=refresh,
                 action_indices=action_indices,
             )
-            return jsonify(result.to_dict())
+            payload = result.to_dict()
+            payload["services"] = service.service_status()
+            payload["libraries"] = service.get_all_summaries()
+            if result.library_id:
+                payload["library"] = service.get_scan(result.library_id).to_detail_dict()
+            return jsonify(payload)
         except (HandlerError, PayloadError) as exc:
             return _err(str(exc), 400)
 
@@ -244,9 +263,16 @@ def create_app(service: LibraryService) -> Flask:
             refreshed = service.save_audio_tags(
                 raw_path, fields, refresh_jellyfin=refresh
             )
+            payload: dict[str, object] = {
+                "ok": True,
+                "jellyfin_refreshed": refreshed,
+            }
             if lib_id:
-                _ = service.rescan_library(lib_id)
-            return jsonify({"ok": True, "jellyfin_refreshed": refreshed})
+                scan = service.rescan_library(lib_id)
+                payload["services"] = service.service_status()
+                payload["libraries"] = service.get_all_summaries()
+                payload["library"] = scan.to_detail_dict()
+            return jsonify(payload)
         except (HandlerError, PayloadError) as exc:
             return _err(str(exc), 400)
 
