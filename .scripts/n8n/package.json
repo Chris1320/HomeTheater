@@ -1,0 +1,20 @@
+{
+  "name": "n8n-workflow-template",
+  "description": "Template repository for code-first n8n workflow development with LSP and TypeScript support",
+  "scripts": {
+    "extract": "bun scripts/sync.ts extract",
+    "bundle": "bun scripts/sync.ts bundle",
+    "pull": "bun scripts/sync.ts pull",
+    "push": "bun scripts/sync.ts push",
+    "type-check": "bun run type-check:js && bun run type-check:py",
+    "type-check:js": "tsc",
+    "type-check:py": "uv run basedpyright src"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.4.3",
+    "@types/node": "^26.6.5",
+    "globals": "^17.13.0",
+    "typescript": "^7.0.2",
+    "typescript-eslint": "^8.71.2"
+  }
+}
