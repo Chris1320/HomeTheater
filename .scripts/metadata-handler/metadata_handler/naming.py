@@ -20,6 +20,18 @@ from metadata_handler.clients import (
 from metadata_handler.models import HandlerError, PayloadError
 
 ILLEGAL_CHARS_RE = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
+ARR_ILLEGAL_CHAR_MAP = str.maketrans(
+    {
+        "\\": "+",
+        "/": "+",
+        "?": "!",
+        "*": "-",
+        "<": "",
+        ">": "",
+        "|": "",
+        '"': "",
+    }
+)
 CLEAN_TITLE_DELETE_RE = re.compile(r"['’`?？\"“”]")
 CLEAN_TITLE_SEPARATORS_RE = re.compile(r"[|｜/⧸\\*<>:：,;()\[\]{}+]")
 TRAILING_YEAR_RE = re.compile(r"\s*\((\d{4})\)\s*$")
@@ -599,10 +611,16 @@ class TitleSanitizer:
         replace_illegal: bool = True,
         colon_mode: int | str = 4,
         custom_colon: str = "",
+        *,
+        use_arr_char_map: bool = True,
     ) -> str:
-        s = cls.apply_colon_replacement(text, colon_mode, custom_colon)
         if replace_illegal:
+            s = cls.apply_colon_replacement(text, colon_mode, custom_colon)
+            if use_arr_char_map:
+                s = s.translate(ARR_ILLEGAL_CHAR_MAP)
             s = ILLEGAL_CHARS_RE.sub("", s)
+        else:
+            s = ILLEGAL_CHARS_RE.sub("", text)
         s = re.sub(r"\s+", " ", s).strip()
         s = re.sub(r"-\s*$", "", s).strip()
         return s.rstrip(" .")
@@ -1005,6 +1023,8 @@ class NamingFormatter:
         date = info.effective_date()
         if not title or not vid_id:
             return None
-        stem = TitleSanitizer.sanitize_component(f"{title} [{vid_id}]", True, 4)
+        stem = TitleSanitizer.sanitize_component(
+            f"{title} [{vid_id}]", True, 4, use_arr_char_map=False
+        )
         folder = f"[{date}] {stem}" if date else stem
         return folder, stem
