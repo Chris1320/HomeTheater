@@ -6,6 +6,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import final
 
+from loguru import logger
+
 from metadata_handler.handlers.base import (
     EPISODE_TAG_RE,
     SEASON_FOLDER_RE,
@@ -63,6 +65,7 @@ class YouTubeSeriesHandler(LibraryHandler):
             )
 
         for show_dir in sorted(p for p in root.path.iterdir() if p.is_dir()):
+            logger.debug("Scanning YouTube series folder: {}", show_dir.name)
             items.append(self._scan_show(root, show_dir, context))
 
         result = LibraryScan(

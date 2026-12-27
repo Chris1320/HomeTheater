@@ -10,6 +10,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import final
 
+from loguru import logger
+
 from metadata_handler.clients import (
     JsonDecoder,
     RadarrNamingConfig,
@@ -186,9 +188,11 @@ class MediaProber:
     """Extract normalized media properties from ffprobe and/or `.info.json`."""
 
     use_ffprobe: bool
+    _warned_missing_ffprobe: bool
 
     def __init__(self, use_ffprobe: bool = True) -> None:
         self.use_ffprobe = use_ffprobe
+        self._warned_missing_ffprobe = False
 
     @staticmethod
     def normalize_video_codec(codec: str | None) -> str:
@@ -324,8 +328,12 @@ class MediaProber:
 
         ffprobe = shutil.which("ffprobe")
         if not ffprobe:
+            if not self._warned_missing_ffprobe:
+                logger.warning("ffprobe not found on PATH; skipping media stream probing")
+                self._warned_missing_ffprobe = True
             return result
 
+        logger.debug("Probing media file with ffprobe: {}", video_path)
         try:
             proc = subprocess.run(
                 [
@@ -344,10 +352,16 @@ class MediaProber:
                 check=False,
             )
             if proc.returncode != 0 or not proc.stdout.strip():
+                logger.debug(
+                    "ffprobe returned exit code {} for {}",
+                    proc.returncode,
+                    video_path,
+                )
                 return result
             parsed = JsonDecoder.parse_object(proc.stdout)
             streams = JsonDecoder.get_object_list(parsed, "streams")
-        except (OSError, PayloadError):
+        except (OSError, PayloadError) as exc:
+            logger.debug("ffprobe failed for {}: {}", video_path, exc)
             return result
 
         video_stream: dict[str, object] | None = None

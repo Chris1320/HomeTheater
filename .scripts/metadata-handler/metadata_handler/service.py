@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import time
 from pathlib import Path
 from typing import final
+
+from loguru import logger
 
 from metadata_handler.audio_tags import AUDIO_EXTENSIONS, AudioTagStore
 from metadata_handler.clients import (
@@ -88,6 +91,7 @@ class LibraryService:
 
     def _refresh_remote_context(self) -> None:
         warnings: list[str] = []
+        started = time.perf_counter()
         if self.sonarr is not None:
             try:
                 self._context.sonarr_naming = self.sonarr.get_naming_config()
@@ -98,11 +102,14 @@ class LibraryService:
                     try:
                         ep_map[s.id] = self.sonarr.get_episodes(s.id)
                     except HandlerError as exc:
+                        logger.warning("Failed to fetch episodes for Sonarr series #{}: {}", s.id, exc)
                         warnings.append(str(exc))
                 self._context.sonarr_episodes = ep_map
             except HandlerError as exc:
                 self._context.sonarr_naming = SonarrNamingConfig()
-                warnings.append(f"Sonarr unavailable: {exc}")
+                msg = f"Sonarr unavailable: {exc}"
+                logger.warning("{}", msg)
+                warnings.append(msg)
 
         if self.radarr is not None:
             try:
@@ -110,9 +117,20 @@ class LibraryService:
                 self._context.radarr_movies = self.radarr.get_all_movies()
             except HandlerError as exc:
                 self._context.radarr_naming = RadarrNamingConfig()
-                warnings.append(f"Radarr unavailable: {exc}")
+                msg = f"Radarr unavailable: {exc}"
+                logger.warning("{}", msg)
+                warnings.append(msg)
 
         self._context.warnings = warnings
+        elapsed = time.perf_counter() - started
+        if self.sonarr is not None or self.radarr is not None:
+            logger.info(
+                "Remote context refreshed in {:.2f}s (series={}, movies={}, warnings={})",
+                elapsed,
+                len(self._context.sonarr_series),
+                len(self._context.radarr_movies),
+                len(warnings),
+            )
 
     def service_status(self) -> dict[str, object]:
         return {
@@ -142,20 +160,45 @@ class LibraryService:
         raise HandlerError("Path is outside all configured library roots.")
 
     def rescan_all(self) -> list[LibraryScan]:
+        started = time.perf_counter()
+        logger.info("Rescanning all libraries ({})", len(self.config.libraries))
         self._refresh_remote_context()
         results: list[LibraryScan] = []
         for lib in self.config.libraries:
+            lib_started = time.perf_counter()
+            logger.info("Scanning [{}] {} ({})", lib.media_type, lib.name, lib.path)
             scan = self.registry.get(lib.media_type).scan(lib, self._context)
             self._scans[lib.id] = scan
             results.append(scan)
+            logger.info(
+                "Scanned [{}] {} in {:.2f}s (items={}, errors={}, warnings={})",
+                lib.media_type,
+                lib.name,
+                time.perf_counter() - lib_started,
+                len(scan.items),
+                scan.error_count,
+                scan.warning_count,
+            )
+        logger.info("Rescan all completed in {:.2f}s", time.perf_counter() - started)
         return results
 
     def rescan_library(self, lib_id: str) -> LibraryScan:
         lib = self._get_library(lib_id)
+        started = time.perf_counter()
+        logger.info("Rescanning [{}] {} ({})", lib.media_type, lib.name, lib.path)
         if lib.media_type in {"sonarr", "radarr"}:
             self._refresh_remote_context()
         scan = self.registry.get(lib.media_type).scan(lib, self._context)
         self._scans[lib.id] = scan
+        logger.info(
+            "Scanned [{}] {} in {:.2f}s (items={}, errors={}, warnings={})",
+            lib.media_type,
+            lib.name,
+            time.perf_counter() - started,
+            len(scan.items),
+            scan.error_count,
+            scan.warning_count,
+        )
         return scan
 
     def _get_library(self, lib_id: str) -> LibraryRoot:
@@ -228,6 +271,7 @@ class LibraryService:
         path = self.validate_path_in_libraries(raw_path)
         xml, _ = self.preview_nfo_save(str(path), raw_xml=raw_xml, fields=fields)
         NfoStore.write_raw(path, xml)
+        logger.info("Saved NFO: {}", path)
         if refresh_jellyfin and self.jellyfin is not None:
             self.jellyfin.refresh_library()
             return True
@@ -381,6 +425,13 @@ class LibraryService:
             warnings=warnings,
         )
         self._plans[plan.plan_id] = plan
+        logger.info(
+            "Created autofix plan {} for '{}' ({} action(s), {} warning(s))",
+            plan.plan_id[:8],
+            plan.scope,
+            len(plan.actions),
+            len(plan.warnings),
+        )
         return plan
 
     def create_rename_plan(
@@ -400,6 +451,12 @@ class LibraryService:
             new_stem=new_stem,
         )
         self._plans[plan.plan_id] = plan
+        logger.info(
+            "Created rename plan {} for '{}' ({} action(s))",
+            plan.plan_id[:8],
+            plan.scope,
+            len(plan.actions),
+        )
         return plan
 
     def apply_plan(
@@ -426,12 +483,27 @@ class LibraryService:
                 actions=selected_actions,
                 warnings=plan.warnings,
             )
+        logger.info(
+            "Applying plan {} for '{}' ({} action(s), refresh_jellyfin={})",
+            plan.plan_id[:8],
+            plan.scope,
+            len(plan.actions),
+            refresh_jellyfin,
+        )
         executor = FixExecutor(
             sonarr=self.sonarr,
             radarr=self.radarr,
             jellyfin=self.jellyfin,
         )
         result = executor.execute(plan, refresh_jellyfin=refresh_jellyfin)
+        logger.info(
+            "Plan {} completed (applied={}, errors={}, arr_synced={}, jellyfin_refreshed={})",
+            plan.plan_id[:8],
+            result.applied,
+            len(result.errors),
+            len(result.arr_synced),
+            result.jellyfin_refreshed,
+        )
         _ = self.rescan_library(plan.library_id)
         return result
 
@@ -488,6 +560,7 @@ class LibraryService:
             genres=_split_list("genres", ","),
         )
         AudioTagStore.write(path, meta)
+        logger.info("Saved audio tags: {}", path)
         if refresh_jellyfin and self.jellyfin is not None:
             self.jellyfin.refresh_library()
             return True
@@ -496,4 +569,5 @@ class LibraryService:
     def refresh_jellyfin(self) -> None:
         if self.jellyfin is None:
             raise HandlerError("Jellyfin is not configured in .env.")
+        logger.info("Manual Jellyfin library refresh requested")
         self.jellyfin.refresh_library()

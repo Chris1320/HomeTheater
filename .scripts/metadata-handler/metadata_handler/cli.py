@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import argparse
-import sys
 from pathlib import Path
 from typing import final
 
+from loguru import logger
+
 from metadata_handler.config import AppConfig, EnvConfig
 from metadata_handler.handlers.base import stable_id
+from metadata_handler.logging_config import configure_logging
 from metadata_handler.models import HandlerError, LibraryRoot, MediaType
 from metadata_handler.service import LibraryService
 from metadata_handler.web.app import create_app
@@ -27,6 +29,8 @@ class CliNamespace(argparse.Namespace):
     host: str = "127.0.0.1"
     port: int = 8000
     no_ffprobe: bool = False
+    log_level: str = "INFO"
+    log_file: Path | None = None
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -102,6 +106,21 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Skip ffprobe inspection and rely only on filename tokens and .info.json.",
     )
+    _ = parser.add_argument(
+        "--log-level",
+        choices=("DEBUG", "INFO", "WARNING", "ERROR"),
+        default="INFO",
+        dest="log_level",
+        help="Logging verbosity (default: INFO).",
+    )
+    _ = parser.add_argument(
+        "--log-file",
+        type=Path,
+        default=None,
+        dest="log_file",
+        metavar="PATH",
+        help="Optional rotating log file path (10 MB, 5 retained files).",
+    )
     return parser
 
 
@@ -137,6 +156,10 @@ def _collect_roots(ns: CliNamespace) -> tuple[LibraryRoot, ...]:
 def parse_config(argv: list[str] | None = None) -> AppConfig:
     parser = build_parser()
     ns = parser.parse_args(argv, namespace=CliNamespace())
+    return _config_from_namespace(ns)
+
+
+def _config_from_namespace(ns: CliNamespace) -> AppConfig:
     roots = _collect_roots(ns)
     env = EnvConfig.from_env_file(ns.env_path)
     return AppConfig(
@@ -149,21 +172,24 @@ def parse_config(argv: list[str] | None = None) -> AppConfig:
 
 
 def main(argv: list[str] | None = None) -> int:
+    parser = build_parser()
+    ns = parser.parse_args(argv, namespace=CliNamespace())
+    configure_logging(level=ns.log_level, log_file=ns.log_file)
     try:
-        config = parse_config(argv)
+        config = _config_from_namespace(ns)
     except HandlerError as exc:
-        print(f"Error: {exc}", file=sys.stderr)
+        logger.error("{}", exc)
         return 2
 
     service = LibraryService(config)
-    print(f"Starting HomeTheater Metadata Handler on http://{config.host}:{config.port}")
+    logger.info("Starting HomeTheater Metadata Handler on http://{}:{}", config.host, config.port)
     for lib in config.libraries:
-        print(f"  [{lib.media_type}] {lib.name} -> {lib.path}")
-    print(
-        "  Services:"
-        + f" Sonarr={'yes' if service.sonarr else 'no'},"
-        + f" Radarr={'yes' if service.radarr else 'no'},"
-        + f" Jellyfin={'yes' if service.jellyfin else 'no'}"
+        logger.info("  [{}] {} -> {}", lib.media_type, lib.name, lib.path)
+    logger.info(
+        "  Services: Sonarr={}, Radarr={}, Jellyfin={}",
+        "yes" if service.sonarr else "no",
+        "yes" if service.radarr else "no",
+        "yes" if service.jellyfin else "no",
     )
     app = create_app(service)
     try:

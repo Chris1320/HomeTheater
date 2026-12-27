@@ -6,6 +6,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import final
 
+from loguru import logger
+
 from metadata_handler.clients import RadarrMovie
 from metadata_handler.handlers.base import (
     LibraryHandler,
@@ -70,6 +72,7 @@ class RadarrHandler(LibraryHandler):
             )
 
         for movie_dir in sorted(p for p in root.path.iterdir() if p.is_dir()):
+            logger.debug("Scanning Radarr movie folder: {}", movie_dir.name)
             items.append(self._scan_movie(root, movie_dir, context))
 
         result = LibraryScan(

@@ -10,6 +10,7 @@ from typing import Self, final
 
 import httpx
 import truststore
+from loguru import logger
 
 from metadata_handler.config import ServiceCredentials
 from metadata_handler.models import HandlerError, PayloadError
@@ -371,10 +372,12 @@ class SonarrClient:
             _ = resp.raise_for_status()
             return resp.text
         except httpx.HTTPStatusError as exc:
+            logger.error("Sonarr GET {} returned HTTP {}", path, exc.response.status_code)
             raise HandlerError(
                 f"Sonarr GET {path} returned HTTP {exc.response.status_code}"
             ) from exc
         except httpx.HTTPError as exc:
+            logger.error("Sonarr GET {} failed: {}", path, exc)
             raise HandlerError(f"Sonarr GET {path} failed: {exc}") from exc
 
     def _put_json(
@@ -388,10 +391,12 @@ class SonarrClient:
             _ = resp.raise_for_status()
             return resp.text
         except httpx.HTTPStatusError as exc:
+            logger.error("Sonarr PUT {} returned HTTP {}", path, exc.response.status_code)
             raise HandlerError(
                 f"Sonarr PUT {path} returned HTTP {exc.response.status_code}"
             ) from exc
         except httpx.HTTPError as exc:
+            logger.error("Sonarr PUT {} failed: {}", path, exc)
             raise HandlerError(f"Sonarr PUT {path} failed: {exc}") from exc
 
     def _post_json(self, path: str, payload: dict[str, object]) -> str:
@@ -400,23 +405,31 @@ class SonarrClient:
             _ = resp.raise_for_status()
             return resp.text
         except httpx.HTTPStatusError as exc:
+            logger.error("Sonarr POST {} returned HTTP {}", path, exc.response.status_code)
             raise HandlerError(
                 f"Sonarr POST {path} returned HTTP {exc.response.status_code}"
             ) from exc
         except httpx.HTTPError as exc:
+            logger.error("Sonarr POST {} failed: {}", path, exc)
             raise HandlerError(f"Sonarr POST {path} failed: {exc}") from exc
 
     def get_naming_config(self) -> SonarrNamingConfig:
         raw = self._get_text("/api/v3/config/naming")
-        return SonarrNamingConfig.from_json(raw)
+        cfg = SonarrNamingConfig.from_json(raw)
+        logger.info("Sonarr naming config fetched (seriesFolderFormat='{}')", cfg.series_folder_format)
+        return cfg
 
     def get_all_series(self) -> list[SonarrSeries]:
         raw = self._get_text("/api/v3/series")
-        return SonarrSeries.list_from_json(raw)
+        series = SonarrSeries.list_from_json(raw)
+        logger.info("Sonarr series fetched: {} item(s)", len(series))
+        return series
 
     def get_episodes(self, series_id: int) -> list[SonarrEpisode]:
         raw = self._get_text("/api/v3/episode", params={"seriesId": series_id})
-        return SonarrEpisode.list_from_json(raw)
+        episodes = SonarrEpisode.list_from_json(raw)
+        logger.debug("Sonarr episodes fetched for series #{}: {} episode(s)", series_id, len(episodes))
+        return episodes
 
     def update_series_path_and_rescan(
         self, series_id: int, new_folder_name: str
@@ -436,6 +449,7 @@ class SonarrClient:
             "/api/v3/command",
             {"name": "RescanSeries", "seriesId": series_id},
         )
+        logger.info("Sonarr series #{} path updated to '{}' and RescanSeries queued", series_id, new_path)
         return new_path
 
 
@@ -470,10 +484,12 @@ class RadarrClient:
             _ = resp.raise_for_status()
             return resp.text
         except httpx.HTTPStatusError as exc:
+            logger.error("Radarr GET {} returned HTTP {}", path, exc.response.status_code)
             raise HandlerError(
                 f"Radarr GET {path} returned HTTP {exc.response.status_code}"
             ) from exc
         except httpx.HTTPError as exc:
+            logger.error("Radarr GET {} failed: {}", path, exc)
             raise HandlerError(f"Radarr GET {path} failed: {exc}") from exc
 
     def _put_json(
@@ -487,10 +503,12 @@ class RadarrClient:
             _ = resp.raise_for_status()
             return resp.text
         except httpx.HTTPStatusError as exc:
+            logger.error("Radarr PUT {} returned HTTP {}", path, exc.response.status_code)
             raise HandlerError(
                 f"Radarr PUT {path} returned HTTP {exc.response.status_code}"
             ) from exc
         except httpx.HTTPError as exc:
+            logger.error("Radarr PUT {} failed: {}", path, exc)
             raise HandlerError(f"Radarr PUT {path} failed: {exc}") from exc
 
     def _post_json(self, path: str, payload: dict[str, object]) -> str:
@@ -499,19 +517,25 @@ class RadarrClient:
             _ = resp.raise_for_status()
             return resp.text
         except httpx.HTTPStatusError as exc:
+            logger.error("Radarr POST {} returned HTTP {}", path, exc.response.status_code)
             raise HandlerError(
                 f"Radarr POST {path} returned HTTP {exc.response.status_code}"
             ) from exc
         except httpx.HTTPError as exc:
+            logger.error("Radarr POST {} failed: {}", path, exc)
             raise HandlerError(f"Radarr POST {path} failed: {exc}") from exc
 
     def get_naming_config(self) -> RadarrNamingConfig:
         raw = self._get_text("/api/v3/config/naming")
-        return RadarrNamingConfig.from_json(raw)
+        cfg = RadarrNamingConfig.from_json(raw)
+        logger.info("Radarr naming config fetched (movieFolderFormat='{}')", cfg.movie_folder_format)
+        return cfg
 
     def get_all_movies(self) -> list[RadarrMovie]:
         raw = self._get_text("/api/v3/movie")
-        return RadarrMovie.list_from_json(raw)
+        movies = RadarrMovie.list_from_json(raw)
+        logger.info("Radarr movies fetched: {} item(s)", len(movies))
+        return movies
 
     def update_movie_path_and_rescan(
         self, movie_id: int, new_folder_name: str
@@ -531,6 +555,7 @@ class RadarrClient:
             "/api/v3/command",
             {"name": "RescanMovie", "movieId": movie_id},
         )
+        logger.info("Radarr movie #{} path updated to '{}' and RescanMovie queued", movie_id, new_path)
         return new_path
 
 
@@ -564,24 +589,35 @@ class JellyfinClient:
             resp = self._client.get("/System/Info")
             _ = resp.raise_for_status()
             obj = JsonDecoder.parse_object(resp.text)
-            return {
+            info = {
                 "server_name": JsonDecoder.get_str(obj, "ServerName", ""),
                 "version": JsonDecoder.get_str(obj, "Version", ""),
             }
+            logger.info(
+                "Jellyfin server info fetched: {} ({})",
+                info["server_name"],
+                info["version"],
+            )
+            return info
         except httpx.HTTPStatusError as exc:
+            logger.error("Jellyfin GET /System/Info returned HTTP {}", exc.response.status_code)
             raise HandlerError(
                 f"Jellyfin GET /System/Info returned HTTP {exc.response.status_code}"
             ) from exc
         except httpx.HTTPError as exc:
+            logger.error("Jellyfin GET /System/Info failed: {}", exc)
             raise HandlerError(f"Jellyfin GET /System/Info failed: {exc}") from exc
 
     def refresh_library(self) -> None:
         try:
             resp = self._client.post("/Library/Refresh")
             _ = resp.raise_for_status()
+            logger.info("Jellyfin library refresh triggered")
         except httpx.HTTPStatusError as exc:
+            logger.error("Jellyfin POST /Library/Refresh returned HTTP {}", exc.response.status_code)
             raise HandlerError(
                 f"Jellyfin POST /Library/Refresh returned HTTP {exc.response.status_code}"
             ) from exc
         except httpx.HTTPError as exc:
+            logger.error("Jellyfin POST /Library/Refresh failed: {}", exc)
             raise HandlerError(f"Jellyfin POST /Library/Refresh failed: {exc}") from exc

@@ -7,6 +7,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import final
 
+from loguru import logger
+
 from metadata_handler.clients import SonarrEpisode, SonarrSeries
 from metadata_handler.handlers.base import (
     AIR_DATE_RE,
@@ -122,6 +124,7 @@ class SonarrHandler(LibraryHandler):
             )
 
         for show_dir in sorted(p for p in root.path.iterdir() if p.is_dir()):
+            logger.debug("Scanning Sonarr show folder: {}", show_dir.name)
             item = self._scan_show(root, show_dir, context)
             items.append(item)
 

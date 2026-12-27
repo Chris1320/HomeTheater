@@ -4,6 +4,7 @@
 # dependencies = [
 #     "flask>=3.1.3",
 #     "httpx>=0.29.0",
+#     "loguru>=0.7.3",
 #     "mutagen>=1.47.0",
 #     "python-dotenv>=1.2.4",
 #     "truststore>=0.10.5",
