@@ -6,6 +6,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import final
 
+from loguru import logger
+
 from metadata_handler.handlers.base import (
     LibraryHandler,
     ScanContext,
@@ -49,6 +51,7 @@ class MusicVideosHandler(LibraryHandler):
             )
 
         for artist_dir in sorted(p for p in root.path.iterdir() if p.is_dir()):
+            logger.debug("Scanning Music Videos artist folder: {}", artist_dir.name)
             items.append(self._scan_artist(root, artist_dir, context))
 
         result = LibraryScan(

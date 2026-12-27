@@ -11,6 +11,7 @@ from pathlib import Path
 from metadata_handler.clients import (
     RadarrMovie,
     RadarrNamingConfig,
+    RenamePreview,
     SonarrEpisode,
     SonarrNamingConfig,
     SonarrSeries,
@@ -54,8 +55,11 @@ class ScanContext:
     sonarr_naming: SonarrNamingConfig = field(default_factory=SonarrNamingConfig)
     sonarr_series: list[SonarrSeries] = field(default_factory=list)
     sonarr_episodes: dict[int, list[SonarrEpisode]] = field(default_factory=dict)
+    sonarr_episode_files: dict[int, set[str]] = field(default_factory=dict)
+    sonarr_renames: dict[int, list[RenamePreview]] = field(default_factory=dict)
     radarr_naming: RadarrNamingConfig = field(default_factory=RadarrNamingConfig)
     radarr_movies: list[RadarrMovie] = field(default_factory=list)
+    radarr_renames: dict[int, list[RenamePreview]] = field(default_factory=dict)
     warnings: list[str] = field(default_factory=list)
 
 

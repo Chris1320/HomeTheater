@@ -173,22 +173,286 @@
     return span;
   }
 
+  function normalizeSlashes(p) {
+    return String(p || "").replaceAll("\\", "/");
+  }
+
+  function toRelativeDisplayPath(rawPath) {
+    const normalized = normalizeSlashes(rawPath);
+    const libPath = state.activeLibDetail && state.activeLibDetail.path;
+    if (!libPath) return normalized;
+    const libRoot = normalizeSlashes(libPath).replace(/\/+$/, "");
+    if (!libRoot) return normalized;
+    const prefix = `${libRoot}/`;
+    const isWindowsDrive = /^[a-z]:\//i.test(libRoot);
+    const matches = isWindowsDrive
+      ? normalized.toLowerCase().startsWith(prefix.toLowerCase())
+      : normalized.startsWith(prefix);
+    return matches ? normalized.slice(prefix.length) : normalized;
+  }
+
+  function splitParentAndName(p) {
+    const normalized = normalizeSlashes(p).replace(/\/+$/, "");
+    const idx = normalized.lastIndexOf("/");
+    if (idx === -1) return { parent: "", name: normalized };
+    return { parent: normalized.slice(0, idx), name: normalized.slice(idx + 1) };
+  }
+
+  function resolveSyncPaths(action) {
+    const oldPath = normalizeSlashes(action.src || "");
+    const dst = normalizeSlashes(action.dst || "");
+    if (!dst.includes("/") && oldPath.includes("/")) {
+      const { parent } = splitParentAndName(oldPath);
+      return { oldPath, newPath: `${parent}/${dst}` };
+    }
+    return { oldPath, newPath: dst };
+  }
+
+  function describeAction(action) {
+    const type = action.action_type;
+    if (type === "move_file") {
+      const srcParts = splitParentAndName(action.src || "");
+      const dstParts = splitParentAndName(action.dst || "");
+      if (srcParts.parent === dstParts.parent) {
+        if (action.fix_kind === "rename_thumb") {
+          return { label: "Rename thumbnail", badge: "RENAME", variant: "info", icon: "image" };
+        }
+        return { label: "Rename file", badge: "RENAME", variant: "info", icon: "file-pen-line" };
+      }
+      if (srcParts.name === dstParts.name) {
+        return { label: "Move file", badge: "MOVE", variant: "info", icon: "folder-input" };
+      }
+      return { label: "Move & rename file", badge: "MOVE", variant: "info", icon: "folder-input" };
+    }
+    if (type === "rename_dir") {
+      const srcParts = splitParentAndName(action.src || "");
+      const dstParts = splitParentAndName(action.dst || "");
+      if (srcParts.parent === dstParts.parent) {
+        return { label: "Rename folder", badge: "FOLDER", variant: "indigo", icon: "folder-pen" };
+      }
+      return { label: "Move folder", badge: "FOLDER", variant: "indigo", icon: "folder-input" };
+    }
+    if (type === "delete_file") {
+      return { label: "Delete file", badge: "DELETE", variant: "err", icon: "trash-2" };
+    }
+    if (type === "write_nfo") {
+      const preview = action.xml_preview || "";
+      const isNew = preview.includes("--- /dev/null") || !/^-(?!--)/m.test(preview);
+      return { label: isNew ? "Create NFO" : "Update NFO", badge: "NFO", variant: "ok", icon: "file-code-2" };
+    }
+    if (type === "sync_sonarr_path") {
+      const label = action.remote_id != null ? `Sync Sonarr path (#${action.remote_id})` : "Sync Sonarr path";
+      return { label, badge: "SONARR", variant: "indigo", icon: "refresh-cw" };
+    }
+    if (type === "sync_radarr_path") {
+      const label = action.remote_id != null ? `Sync Radarr path (#${action.remote_id})` : "Sync Radarr path";
+      return { label, badge: "RADARR", variant: "indigo", icon: "refresh-cw" };
+    }
+    if (type === "refresh_jellyfin") {
+      return { label: "Refresh Jellyfin", badge: "JELLYFIN", variant: "indigo", icon: "sparkles" };
+    }
+    return {
+      label: action.description || type,
+      badge: String(type || "ACTION").toUpperCase(),
+      variant: "neutral",
+      icon: "wrench",
+    };
+  }
+
+  function pushSegment(list, type, text) {
+    if (!text) return;
+    if (list.length > 0 && list[list.length - 1].type === type) {
+      list[list.length - 1].text += text;
+    } else {
+      list.push({ type, text });
+    }
+  }
+
+  function computeCharDiff(oldStr, newStr) {
+    const oldChars = Array.from(oldStr || "");
+    const newChars = Array.from(newStr || "");
+    const oldLen = oldChars.length;
+    const newLen = newChars.length;
+    const minLen = Math.min(oldLen, newLen);
+
+    let prefixLen = 0;
+    while (prefixLen < minLen && oldChars[prefixLen] === newChars[prefixLen]) {
+      prefixLen += 1;
+    }
+
+    let suffixLen = 0;
+    while (
+      suffixLen < minLen - prefixLen &&
+      oldChars[oldLen - 1 - suffixLen] === newChars[newLen - 1 - suffixLen]
+    ) {
+      suffixLen += 1;
+    }
+
+    const prefix = prefixLen > 0 ? oldChars.slice(0, prefixLen).join("") : "";
+    const suffix = suffixLen > 0 ? oldChars.slice(oldLen - suffixLen).join("") : "";
+    const a = oldChars.slice(prefixLen, oldLen - suffixLen);
+    const b = newChars.slice(prefixLen, newLen - suffixLen);
+    const m = a.length;
+    const n = b.length;
+
+    const oldSegs = [];
+    const newSegs = [];
+    pushSegment(oldSegs, "eq", prefix);
+    pushSegment(newSegs, "eq", prefix);
+
+    if (m === 0 && n > 0) {
+      pushSegment(newSegs, "add", b.join(""));
+    } else if (n === 0 && m > 0) {
+      pushSegment(oldSegs, "del", a.join(""));
+    } else if (m > 0 && n > 0) {
+      if (m * n <= 60000) {
+        const stride = n + 1;
+        const dp = new Int32Array((m + 1) * stride);
+        for (let i = m - 1; i >= 0; i -= 1) {
+          for (let j = n - 1; j >= 0; j -= 1) {
+            if (a[i] === b[j]) {
+              dp[i * stride + j] = dp[(i + 1) * stride + (j + 1)] + 1;
+            } else {
+              const down = dp[(i + 1) * stride + j];
+              const right = dp[i * stride + (j + 1)];
+              dp[i * stride + j] = down >= right ? down : right;
+            }
+          }
+        }
+        let i = 0;
+        let j = 0;
+        while (i < m && j < n) {
+          if (a[i] === b[j]) {
+            pushSegment(oldSegs, "eq", a[i]);
+            pushSegment(newSegs, "eq", b[j]);
+            i += 1;
+            j += 1;
+          } else if (dp[(i + 1) * stride + j] >= dp[i * stride + (j + 1)]) {
+            pushSegment(oldSegs, "del", a[i]);
+            i += 1;
+          } else {
+            pushSegment(newSegs, "add", b[j]);
+            j += 1;
+          }
+        }
+        while (i < m) {
+          pushSegment(oldSegs, "del", a[i]);
+          i += 1;
+        }
+        while (j < n) {
+          pushSegment(newSegs, "add", b[j]);
+          j += 1;
+        }
+      } else {
+        pushSegment(oldSegs, "del", a.join(""));
+        pushSegment(newSegs, "add", b.join(""));
+      }
+    }
+
+    pushSegment(oldSegs, "eq", suffix);
+    pushSegment(newSegs, "eq", suffix);
+    return { oldSegs, newSegs };
+  }
+
+  function appendDiffSegments(parentEl, segments) {
+    for (const seg of segments) {
+      if (seg.type === "eq") {
+        parentEl.appendChild(document.createTextNode(seg.text));
+      } else {
+        const span = document.createElement("span");
+        span.className = seg.type === "del" ? "diff-char-del" : "diff-char-add";
+        span.textContent = seg.text;
+        parentEl.appendChild(span);
+      }
+    }
+  }
+
+  function renderPathDiff(oldText, newText) {
+    const container = document.createElement("div");
+    container.className = "git-diff";
+
+    const makeRow = (kind, sign, segments) => {
+      const row = document.createElement("div");
+      row.className = `git-diff-row ${kind}`;
+      const gutter = document.createElement("span");
+      gutter.className = "git-diff-gutter";
+      gutter.setAttribute("aria-hidden", "true");
+      gutter.textContent = sign;
+      const code = document.createElement("div");
+      code.className = "git-diff-code";
+      appendDiffSegments(code, segments);
+      row.append(gutter, code);
+      return row;
+    };
+
+    if (oldText && newText) {
+      const { oldSegs, newSegs } = computeCharDiff(oldText, newText);
+      container.append(
+        makeRow("is-del", "-", oldSegs),
+        makeRow("is-add", "+", newSegs)
+      );
+    } else if (oldText) {
+      container.appendChild(makeRow("is-del", "-", [{ type: "del", text: oldText }]));
+    } else if (newText) {
+      container.appendChild(makeRow("is-add", "+", [{ type: "add", text: newText }]));
+    }
+    return container;
+  }
+
   function renderDiffLines(preEl, diffText) {
     const code = preEl.querySelector("code");
     code.replaceChildren();
     const text = diffText || "(no changes)";
     const lines = text.split("\n");
-    for (const line of lines) {
+    const isDelLine = (l) => l.startsWith("-") && !l.startsWith("---");
+    const isAddLine = (l) => l.startsWith("+") && !l.startsWith("+++");
+
+    let i = 0;
+    while (i < lines.length) {
+      if (isDelLine(lines[i])) {
+        let delEnd = i;
+        while (delEnd < lines.length && isDelLine(lines[delEnd])) delEnd += 1;
+        let addEnd = delEnd;
+        while (addEnd < lines.length && isAddLine(lines[addEnd])) addEnd += 1;
+
+        const delCount = delEnd - i;
+        const addCount = addEnd - delEnd;
+        if (addCount === delCount && addCount > 0) {
+          const pairs = [];
+          for (let j = 0; j < delCount; j += 1) {
+            pairs.push(computeCharDiff(lines[i + j].slice(1), lines[delEnd + j].slice(1)));
+          }
+          for (let j = 0; j < delCount; j += 1) {
+            const span = document.createElement("span");
+            span.className = "diff-line diff-del";
+            span.appendChild(document.createTextNode("-"));
+            appendDiffSegments(span, pairs[j].oldSegs);
+            code.appendChild(span);
+          }
+          for (let j = 0; j < addCount; j += 1) {
+            const span = document.createElement("span");
+            span.className = "diff-line diff-add";
+            span.appendChild(document.createTextNode("+"));
+            appendDiffSegments(span, pairs[j].newSegs);
+            code.appendChild(span);
+          }
+          i = addEnd;
+          continue;
+        }
+      }
+
+      const line = lines[i];
       const span = document.createElement("span");
       let cls = "diff-line text-slate-300";
-      if (line.startsWith("+") && !line.startsWith("+++")) cls = "diff-line diff-add";
-      else if (line.startsWith("-") && !line.startsWith("---")) cls = "diff-line diff-del";
+      if (isAddLine(line)) cls = "diff-line diff-add";
+      else if (isDelLine(line)) cls = "diff-line diff-del";
       else if (line.startsWith("@@") || line.startsWith("+++") || line.startsWith("---")) {
         cls = "diff-line diff-hunk";
       }
       span.className = cls;
       span.textContent = line || " ";
       code.appendChild(span);
+      i += 1;
     }
   }
 
@@ -882,53 +1146,68 @@
     } else {
       els.confirmToolbar.hidden = false;
       plan.actions.forEach((action, idx) => {
+        const meta = describeAction(action);
         const li = document.createElement("li");
-        li.className = "rounded-xl border border-slate-800 bg-slate-950/70 p-3 space-y-1.5";
+        li.className = "rounded-xl border border-slate-800 bg-slate-950/70 p-3 space-y-2";
 
         const head = document.createElement("div");
         head.className = "flex items-center justify-between gap-2";
 
         const checkLabel = document.createElement("label");
-        checkLabel.className = "inline-flex items-center gap-2 cursor-pointer select-none";
+        checkLabel.className = "inline-flex items-center gap-2 cursor-pointer select-none min-w-0";
         const cb = document.createElement("input");
         cb.type = "checkbox";
-        cb.className = "action-checkbox h-4 w-4 rounded border-slate-600 bg-slate-950 text-indigo-500 focus:ring-indigo-500";
+        cb.className = "action-checkbox h-4 w-4 rounded border-slate-600 bg-slate-950 text-indigo-500 focus:ring-indigo-500 shrink-0";
         cb.dataset.index = String(idx);
         cb.checked = true;
         cb.addEventListener("change", updateConfirmSelectionUI);
-        checkLabel.append(cb, makePill(action.action_type, "info"));
+
+        const titleSpan = document.createElement("span");
+        titleSpan.className = "text-xs font-semibold text-slate-100 truncate";
+        titleSpan.textContent = meta.label;
+        checkLabel.append(cb, makePill(meta.badge, meta.variant, meta.icon), titleSpan);
 
         const applyOneBtn = document.createElement("button");
         applyOneBtn.type = "button";
-        applyOneBtn.className = "inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-600/20 hover:bg-emerald-600/35 border border-emerald-500/40 text-xs font-semibold text-emerald-200 transition";
+        applyOneBtn.className = "inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-600/20 hover:bg-emerald-600/35 border border-emerald-500/40 text-xs font-semibold text-emerald-200 transition shrink-0";
         applyOneBtn.append(makeIcon("check", "w-3 h-3"), document.createTextNode("Apply this"));
         applyOneBtn.addEventListener("click", () => applySingleAction(idx));
 
         head.append(checkLabel, applyOneBtn);
+        li.appendChild(head);
 
-        const desc = document.createElement("div");
-        desc.className = "text-sm font-medium text-slate-100";
-        desc.textContent = action.description;
-        li.append(head, desc);
-
-        if (action.src) {
-          const s = document.createElement("div");
-          s.className = "font-mono text-[11px] text-red-300/80 break-all";
-          s.textContent = `From: ${action.src}`;
-          li.appendChild(s);
-        }
-        if (action.dst) {
-          const d = document.createElement("div");
-          d.className = "font-mono text-[11px] text-emerald-300/90 break-all";
-          d.textContent = `To: ${action.dst}`;
-          li.appendChild(d);
-        }
-        if (action.xml_preview) {
-          const pre = document.createElement("pre");
-          pre.className = "mt-2 rounded-lg border border-slate-800 bg-slate-950 p-2.5 font-mono text-[11px] overflow-auto max-h-48";
-          pre.appendChild(document.createElement("code"));
-          renderDiffLines(pre, action.xml_preview);
-          li.appendChild(pre);
+        if (action.action_type === "write_nfo") {
+          const box = document.createElement("div");
+          box.className = "git-diff";
+          if (action.dst) {
+            const header = document.createElement("div");
+            header.className = "git-diff-header";
+            header.textContent = toRelativeDisplayPath(action.dst);
+            box.appendChild(header);
+          }
+          if (action.xml_preview) {
+            const pre = document.createElement("pre");
+            pre.className = "p-2.5 font-mono text-[11px] overflow-auto max-h-48";
+            pre.appendChild(document.createElement("code"));
+            renderDiffLines(pre, action.xml_preview);
+            box.appendChild(pre);
+          }
+          li.appendChild(box);
+        } else if (
+          action.action_type === "sync_sonarr_path" ||
+          action.action_type === "sync_radarr_path"
+        ) {
+          const { oldPath, newPath } = resolveSyncPaths(action);
+          li.appendChild(renderPathDiff(oldPath, newPath));
+        } else if (action.src || action.dst) {
+          const oldRel = action.src ? toRelativeDisplayPath(action.src) : "";
+          const newRel = action.dst ? toRelativeDisplayPath(action.dst) : "";
+          li.appendChild(renderPathDiff(oldRel, newRel));
+        } else if (action.description) {
+          const fallback = document.createElement("div");
+          fallback.className = "text-xs text-slate-400";
+          fallback.textContent = action.description;
+          li.appendChild(fallback);
         }
         els.confirmActions.appendChild(li);
       });

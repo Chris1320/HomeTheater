@@ -6,6 +6,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import final
 
+from loguru import logger
+
 from metadata_handler.clients import RadarrMovie
 from metadata_handler.handlers.base import (
     LibraryHandler,
@@ -70,6 +72,7 @@ class RadarrHandler(LibraryHandler):
             )
 
         for movie_dir in sorted(p for p in root.path.iterdir() if p.is_dir()):
+            logger.debug("Scanning Radarr movie folder: {}", movie_dir.name)
             items.append(self._scan_movie(root, movie_dir, context))
 
         result = LibraryScan(
@@ -238,14 +241,42 @@ class RadarrHandler(LibraryHandler):
                 )
 
             media = context.prober.probe(video)
-            expected_stem = NamingFormatter.render_radarr_movie_stem(
-                context.radarr_naming,
-                title=title,
-                year=year,
-                imdb_id=imdb_id,
-                edition=edition,
-                media=media,
-            )
+            video_rel = video.relative_to(movie_dir).as_posix()
+            expected_stem: str | None = None
+            if matched is not None and matched.id in context.radarr_renames:
+                renames = context.radarr_renames[matched.id]
+                matched_rename = next(
+                    (
+                        rp
+                        for rp in renames
+                        if rp.existing_path.replace("\\", "/").lstrip("/") == video_rel
+                        or (
+                            "/" not in video_rel
+                            and Path(rp.existing_path.replace("\\", "/")).name == video.name
+                        )
+                    ),
+                    None,
+                )
+                if matched_rename is not None:
+                    expected_stem = Path(
+                        matched_rename.new_path.replace("\\", "/")
+                    ).stem
+                elif (
+                    matched.movie_file_rel_path
+                    and matched.movie_file_rel_path.replace("\\", "/").lstrip("/")
+                    == video_rel
+                ):
+                    expected_stem = video.stem
+
+            if expected_stem is None:
+                expected_stem = NamingFormatter.render_radarr_movie_stem(
+                    context.radarr_naming,
+                    title=title,
+                    year=year,
+                    imdb_id=imdb_id,
+                    edition=edition,
+                    media=media,
+                )
             if video.stem != expected_stem:
                 unit_issues.append(
                     Issue(

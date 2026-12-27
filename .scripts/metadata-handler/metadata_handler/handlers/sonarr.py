@@ -7,6 +7,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import final
 
+from loguru import logger
+
 from metadata_handler.clients import SonarrEpisode, SonarrSeries
 from metadata_handler.handlers.base import (
     AIR_DATE_RE,
@@ -122,6 +124,7 @@ class SonarrHandler(LibraryHandler):
             )
 
         for show_dir in sorted(p for p in root.path.iterdir() if p.is_dir()):
+            logger.debug("Scanning Sonarr show folder: {}", show_dir.name)
             item = self._scan_show(root, show_dir, context)
             items.append(item)
 
@@ -259,6 +262,7 @@ class SonarrHandler(LibraryHandler):
                     title=title,
                     year=year,
                     imdb_id=imdb_id,
+                    remote_id=matched.id if matched is not None else None,
                     sonarr_episodes=episodes,
                     context=context,
                 )
@@ -294,6 +298,7 @@ class SonarrHandler(LibraryHandler):
         title: str,
         year: int | None,
         imdb_id: str,
+        remote_id: int | None,
         sonarr_episodes: list[SonarrEpisode],
         context: ScanContext,
     ) -> SeasonGroup:
@@ -360,6 +365,7 @@ class SonarrHandler(LibraryHandler):
                             series_title=title,
                             series_year=year,
                             imdb_id=imdb_id,
+                            remote_id=remote_id,
                             sonarr_episodes=sonarr_episodes,
                             context=context,
                         )
@@ -388,6 +394,7 @@ class SonarrHandler(LibraryHandler):
                         series_title=title,
                         series_year=year,
                         imdb_id=imdb_id,
+                        remote_id=remote_id,
                         sonarr_episodes=sonarr_episodes,
                         context=context,
                         is_flat=True,
@@ -429,6 +436,7 @@ class SonarrHandler(LibraryHandler):
         series_title: str,
         series_year: int | None,
         imdb_id: str,
+        remote_id: int | None,
         sonarr_episodes: list[SonarrEpisode],
         context: ScanContext,
         is_flat: bool = False,
@@ -526,7 +534,53 @@ class SonarrHandler(LibraryHandler):
             else parsed_air
         )
 
-        if ep_num > 0 or (sub_type == "daily" and air_date):
+        rel_from_show = video.relative_to(show_dir).as_posix()
+        resolved_by_sonarr = False
+        if remote_id is not None and remote_id in context.sonarr_renames:
+            matched_rename = next(
+                (
+                    rp
+                    for rp in context.sonarr_renames[remote_id]
+                    if rp.existing_path.replace("\\", "/").lstrip("/") == rel_from_show
+                ),
+                None,
+            )
+            if matched_rename is not None:
+                resolved_by_sonarr = True
+                new_rel = Path(matched_rename.new_path.replace("\\", "/").lstrip("/"))
+                expected_stem = new_rel.stem
+                expected_dir_abs = show_dir / new_rel.parent
+                expected_rel_dir = expected_dir_abs.relative_to(root.path).as_posix()
+
+                if is_flat or ep_dir != expected_dir_abs:
+                    issues.append(
+                        Issue(
+                            code="misnamed_episode_dir",
+                            severity="error",
+                            message=f"Episode folder '{ep_dir.relative_to(show_dir).as_posix()}' "
+                            + f"should be '{expected_dir_abs.relative_to(show_dir).as_posix()}'.",
+                            path=rel_ep_dir,
+                            fixable=True,
+                            fix_kind="rename_episode_bundle",
+                        )
+                    )
+                if video.stem != expected_stem:
+                    issues.append(
+                        Issue(
+                            code="misnamed_video",
+                            severity="error",
+                            message=f"Video '{video.name}' should be '{expected_stem}{video.suffix}'.",
+                            path=video.relative_to(root.path).as_posix(),
+                            fixable=True,
+                            fix_kind="rename_episode_bundle",
+                        )
+                    )
+            elif rel_from_show in context.sonarr_episode_files.get(remote_id, set()):
+                resolved_by_sonarr = True
+                expected_rel_dir = rel_ep_dir
+                expected_stem = video.stem
+
+        if not resolved_by_sonarr and (ep_num > 0 or (sub_type == "daily" and air_date)):
             exp_sub_dir, exp_stem = NamingFormatter.render_sonarr_episode_rel_path(
                 context.sonarr_naming,
                 series_type=sub_type,

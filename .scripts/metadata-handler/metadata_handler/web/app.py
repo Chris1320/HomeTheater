@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from flask import Flask, Response, jsonify, render_template, request, send_file
+from loguru import logger
 
 from metadata_handler.clients import JsonDecoder
 from metadata_handler.models import HandlerError, PayloadError
@@ -21,6 +22,7 @@ def _parse_body() -> dict[str, object]:
 
 
 def _err(message: str, status: int = 400) -> tuple[Response, int]:
+    logger.warning("HTTP {} -> {}", status, message)
     return jsonify({"error": message}), status
 
 

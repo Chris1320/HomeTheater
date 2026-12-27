@@ -7,6 +7,8 @@ import uuid
 from pathlib import Path
 from typing import final
 
+from loguru import logger
+
 from metadata_handler.clients import JellyfinClient, RadarrClient, SonarrClient
 from metadata_handler.handlers.base import build_bundle_rename_actions
 from metadata_handler.models import (
@@ -151,28 +153,38 @@ class FixExecutor:
                 if action.action_type == "delete_file":
                     if src.is_file():
                         src.unlink()
+                    logger.info("DELETE {}", src)
                     applied += 1
                 else:
                     old_dirs.append(src.parent)
-                    _safe_move_path(src, Path(action.dst))
+                    dst = Path(action.dst)
+                    _safe_move_path(src, dst)
+                    logger.info("MOVE {} -> {}", src, dst)
                     applied += 1
             except (OSError, HandlerError) as exc:
+                logger.error("Action failed ({}): {}", action.description, exc)
                 errors.append(f"{action.description}: {exc}")
 
         for action in ordered_dirs:
             try:
                 src = Path(action.src)
                 old_dirs.append(src.parent)
-                _safe_move_path(src, Path(action.dst))
+                dst = Path(action.dst)
+                _safe_move_path(src, dst)
+                logger.info("RENAME DIR {} -> {}", src, dst)
                 applied += 1
             except (OSError, HandlerError) as exc:
+                logger.error("Action failed ({}): {}", action.description, exc)
                 errors.append(f"{action.description}: {exc}")
 
         for action in ordered_nfos:
             try:
-                NfoStore.write_raw(Path(action.dst), action.nfo_content)
+                dst = Path(action.dst)
+                NfoStore.write_raw(dst, action.nfo_content)
+                logger.info("WRITE NFO {}", dst)
                 applied += 1
             except (OSError, HandlerError) as exc:
+                logger.error("Action failed ({}): {}", action.description, exc)
                 errors.append(f"{action.description}: {exc}")
 
         # Remove emptied source episode directories
@@ -180,6 +192,7 @@ class FixExecutor:
             try:
                 if directory.is_dir() and not any(directory.iterdir()):
                     directory.rmdir()
+                    logger.debug("Pruned empty directory: {}", directory)
             except OSError:
                 pass
 
@@ -191,23 +204,28 @@ class FixExecutor:
                     new_path = self.sonarr.update_series_path_and_rescan(
                         action.remote_id, action.remote_new_path
                     )
+                    logger.info("SYNC Sonarr #{} -> {}", action.remote_id, new_path)
                     arr_synced.append(f"Sonarr #{action.remote_id} -> {new_path}")
                     applied += 1
                 elif action.action_type == "sync_radarr_path" and self.radarr is not None:
                     new_path = self.radarr.update_movie_path_and_rescan(
                         action.remote_id, action.remote_new_path
                     )
+                    logger.info("SYNC Radarr #{} -> {}", action.remote_id, new_path)
                     arr_synced.append(f"Radarr #{action.remote_id} -> {new_path}")
                     applied += 1
             except HandlerError as exc:
+                logger.error("Remote sync failed ({}): {}", action.description, exc)
                 errors.append(f"{action.description}: {exc}")
 
         jellyfin_refreshed = False
         if refresh_jellyfin and self.jellyfin is not None:
             try:
                 self.jellyfin.refresh_library()
+                logger.info("REFRESH Jellyfin library completed")
                 jellyfin_refreshed = True
             except HandlerError as exc:
+                logger.error("Jellyfin refresh failed: {}", exc)
                 errors.append(f"Jellyfin refresh failed: {exc}")
 
         return ExecutionResult(

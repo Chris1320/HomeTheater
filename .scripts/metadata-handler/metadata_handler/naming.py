@@ -10,6 +10,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import final
 
+from loguru import logger
+
 from metadata_handler.clients import (
     JsonDecoder,
     RadarrNamingConfig,
@@ -186,9 +188,11 @@ class MediaProber:
     """Extract normalized media properties from ffprobe and/or `.info.json`."""
 
     use_ffprobe: bool
+    _warned_missing_ffprobe: bool
 
     def __init__(self, use_ffprobe: bool = True) -> None:
         self.use_ffprobe = use_ffprobe
+        self._warned_missing_ffprobe = False
 
     @staticmethod
     def normalize_video_codec(codec: str | None) -> str:
@@ -234,7 +238,21 @@ class MediaProber:
         if c.startswith("vorbis"):
             return "Vorbis"
         if c.startswith("dts"):
+            if "ma" in p:
+                return "DTS-HD MA"
+            if "hra" in p:
+                return "DTS-HD HRA"
+            if "dts-x" in p or "dts:x" in p:
+                return "DTS-X"
+            if "es" in p:
+                return "DTS-ES"
             return "DTS"
+        if c.startswith("truehd"):
+            if "atmos" in p:
+                return "TrueHD Atmos"
+            return "TrueHD"
+        if c.startswith(("pcm", "lpcm")):
+            return "PCM"
         return codec.strip().upper()
 
     @staticmethod
@@ -281,11 +299,63 @@ class MediaProber:
     @staticmethod
     def infer_quality_from_stem(stem: str) -> str:
         match = re.search(
-            r"\[((?:Bluray|WEB-?DL|WEBRip|HDTV|Remux|DVDRip|BRRip)-\d+p(?:\s+Proper)?)\]",
+            r"\[((?:Bluray|WEB-?DL|WEBRip|HDTV|Remux|DVDRip|BRRip)-\d+p(?:\s+(?:Proper|Repack))?)\]",
             stem,
             re.IGNORECASE,
         )
         return match.group(1) if match else ""
+
+    @classmethod
+    def infer_media_from_stem(cls, stem: str) -> MediaInfo:
+        """Recover quality, HDR, audio, language, and video tags from bracketed filename tokens."""
+        info = MediaInfo()
+        known_langs = {v for v in ISO_LANG_SHORT.values() if v}
+        quality_re = re.compile(
+            r"^(?:Bluray|WEB-?DL|WEBRip|HDTV|Remux|DVDRip|BRRip)-\d+p(?:\s+(?:Proper|Repack))?$",
+            re.IGNORECASE,
+        )
+        hdr_re = re.compile(
+            r"^(?:DV|HDR10\+|HDR10|HDR|HLG)(?:\s+(?:HDR10\+|HDR10|HLG))?$",
+            re.IGNORECASE,
+        )
+        audio_re = re.compile(
+            r"^(DTS-HD\s+MA|DTS-HD\s+HRA|DTS-ES|DTS-X|DTS|TrueHD\s+Atmos|TrueHD|EAC3\s+Atmos|EAC3|AC3|AAC|Opus|FLAC|MP3|Vorbis|L?PCM)(?:\s+(\d+\.\d+))?$",
+            re.IGNORECASE,
+        )
+        video_re = re.compile(
+            r"^(x265|x264|HEVC|h265|h264|AV1|VP9|VP8|MPEG2|XviD)(?:\s+(\d+)bit)?$",
+            re.IGNORECASE,
+        )
+        lang_re = re.compile(r"^[A-Z]{2}(?:\+[A-Z]{2})*$")
+
+        for raw_token in re.findall(r"\[([^\[\]]+)\]", stem):
+            token = raw_token.strip()
+            if not token:
+                continue
+            if not info.quality_full and quality_re.match(token):
+                info.quality_full = token
+                continue
+            if not info.video_dynamic_range and hdr_re.match(token):
+                info.video_dynamic_range = token
+                continue
+            audio_match = audio_re.match(token)
+            if audio_match is not None and not info.audio_codec:
+                codec_token = re.sub(r"\s+", " ", audio_match.group(1))
+                info.audio_codec = codec_token
+                if audio_match.group(2) and not info.audio_channels:
+                    info.audio_channels = audio_match.group(2)
+                continue
+            video_match = video_re.match(token)
+            if video_match is not None and not info.video_codec:
+                info.video_codec = video_match.group(1)
+                if video_match.group(2) and not info.video_bit_depth:
+                    info.video_bit_depth = video_match.group(2)
+                continue
+            if not info.audio_languages and lang_re.match(token):
+                parts = token.split("+")
+                if all(part in known_langs for part in parts):
+                    info.audio_languages = parts
+        return info
 
     def probe(
         self,
@@ -312,20 +382,38 @@ class MediaProber:
                 else ""
             ),
         )
-        if video_path is not None and not result.quality_full:
-            result.quality_full = self.infer_quality_from_stem(video_path.stem)
         if info is not None:
             lang = self.normalize_language(info.language)
             if lang:
                 result.audio_languages = [lang]
+        if video_path is not None:
+            inferred = self.infer_media_from_stem(video_path.stem)
+            if not result.quality_full:
+                result.quality_full = inferred.quality_full
+            if not result.audio_codec:
+                result.audio_codec = inferred.audio_codec
+            if not result.audio_channels:
+                result.audio_channels = inferred.audio_channels
+            if not result.video_dynamic_range:
+                result.video_dynamic_range = inferred.video_dynamic_range
+            if not result.video_codec:
+                result.video_codec = inferred.video_codec
+            if not result.video_bit_depth:
+                result.video_bit_depth = inferred.video_bit_depth
+            if not result.audio_languages:
+                result.audio_languages = inferred.audio_languages
 
         if not self.use_ffprobe or video_path is None or not video_path.is_file():
             return result
 
         ffprobe = shutil.which("ffprobe")
         if not ffprobe:
+            if not self._warned_missing_ffprobe:
+                logger.warning("ffprobe not found on PATH; skipping media stream probing")
+                self._warned_missing_ffprobe = True
             return result
 
+        logger.debug("Probing media file with ffprobe: {}", video_path)
         try:
             proc = subprocess.run(
                 [
@@ -344,10 +432,16 @@ class MediaProber:
                 check=False,
             )
             if proc.returncode != 0 or not proc.stdout.strip():
+                logger.debug(
+                    "ffprobe returned exit code {} for {}",
+                    proc.returncode,
+                    video_path,
+                )
                 return result
             parsed = JsonDecoder.parse_object(proc.stdout)
             streams = JsonDecoder.get_object_list(parsed, "streams")
-        except (OSError, PayloadError):
+        except (OSError, PayloadError) as exc:
+            logger.debug("ffprobe failed for {}: {}", video_path, exc)
             return result
 
         video_stream: dict[str, object] | None = None
