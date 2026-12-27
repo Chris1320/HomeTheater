@@ -1,0 +1,223 @@
+"""Flask application factory and JSON API for metadata-handler."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from flask import Flask, Response, jsonify, render_template, request, send_file
+
+from metadata_handler.clients import JsonDecoder
+from metadata_handler.models import HandlerError, PayloadError
+from metadata_handler.service import LibraryService
+
+ALLOWED_ARTWORK_EXTS = frozenset({".jpg", ".jpeg", ".png", ".webp", ".svg"})
+
+
+def _parse_body() -> dict[str, object]:
+    raw = request.get_data(as_text=True).strip()
+    if not raw:
+        return {}
+    return JsonDecoder.parse_object(raw)
+
+
+def _err(message: str, status: int = 400) -> tuple[Response, int]:
+    return jsonify({"error": message}), status
+
+
+def create_app(service: LibraryService) -> Flask:
+    base_dir = Path(__file__).resolve().parent
+    app = Flask(
+        __name__,
+        template_folder=str(base_dir / "templates"),
+        static_folder=str(base_dir / "static"),
+    )
+
+    @app.get("/")
+    def index() -> str:  # pyright: ignore[reportUnusedFunction]
+        return render_template("index.html")
+
+    @app.get("/api/state")
+    def api_state() -> tuple[Response, int] | Response:  # pyright: ignore[reportUnusedFunction]
+        try:
+            return jsonify(
+                {
+                    "services": service.service_status(),
+                    "libraries": service.get_all_summaries(),
+                }
+            )
+        except HandlerError as exc:
+            return _err(str(exc), 500)
+
+    @app.post("/api/rescan")
+    def api_rescan() -> tuple[Response, int] | Response:  # pyright: ignore[reportUnusedFunction]
+        try:
+            body = _parse_body()
+            lib_id = JsonDecoder.get_opt_str(body, "library_id")
+            if lib_id:
+                scan = service.rescan_library(lib_id)
+                return jsonify(
+                    {
+                        "services": service.service_status(),
+                        "libraries": service.get_all_summaries(),
+                        "rescanned": scan.to_summary_dict(),
+                    }
+                )
+            _ = service.rescan_all()
+            return jsonify(
+                {
+                    "services": service.service_status(),
+                    "libraries": service.get_all_summaries(),
+                }
+            )
+        except (HandlerError, PayloadError) as exc:
+            return _err(str(exc), 400)
+
+    @app.get("/api/libraries/<lib_id>")
+    def api_library(lib_id: str) -> tuple[Response, int] | Response:  # pyright: ignore[reportUnusedFunction]
+        try:
+            scan = service.get_scan(lib_id)
+            return jsonify(scan.to_detail_dict())
+        except HandlerError as exc:
+            return _err(str(exc), 404)
+
+    @app.get("/api/items/<lib_id>/<item_id>")
+    def api_item(lib_id: str, item_id: str) -> tuple[Response, int] | Response:  # pyright: ignore[reportUnusedFunction]
+        try:
+            item = service.get_item(lib_id, item_id)
+            return jsonify(item.to_detail_dict())
+        except HandlerError as exc:
+            return _err(str(exc), 404)
+
+    @app.get("/api/nfo")
+    def api_nfo_get() -> tuple[Response, int] | Response:  # pyright: ignore[reportUnusedFunction]
+        raw_path = request.args.get("path", "")
+        try:
+            meta = service.read_nfo(raw_path)
+            return jsonify(meta.to_dict())
+        except HandlerError as exc:
+            return _err(str(exc), 400)
+
+    @app.post("/api/nfo/preview")
+    def api_nfo_preview() -> tuple[Response, int] | Response:  # pyright: ignore[reportUnusedFunction]
+        try:
+            body = _parse_body()
+            raw_path = JsonDecoder.get_req_str(body, "path")
+            raw_xml = JsonDecoder.get_opt_str(body, "raw_xml")
+            fields_obj = body.get("fields")
+            fields = (
+                JsonDecoder.get_object(body, "fields")
+                if isinstance(fields_obj, dict)
+                else None
+            )
+            xml, diff = service.preview_nfo_save(
+                raw_path, raw_xml=raw_xml, fields=fields
+            )
+            return jsonify({"path": raw_path, "xml": xml, "diff": diff})
+        except (HandlerError, PayloadError) as exc:
+            return _err(str(exc), 400)
+
+    @app.post("/api/nfo/save")
+    def api_nfo_save() -> tuple[Response, int] | Response:  # pyright: ignore[reportUnusedFunction]
+        try:
+            body = _parse_body()
+            raw_path = JsonDecoder.get_req_str(body, "path")
+            raw_xml = JsonDecoder.get_opt_str(body, "raw_xml")
+            fields_obj = body.get("fields")
+            fields = (
+                JsonDecoder.get_object(body, "fields")
+                if isinstance(fields_obj, dict)
+                else None
+            )
+            refresh = JsonDecoder.get_bool(body, "refresh_jellyfin", False)
+            lib_id = JsonDecoder.get_opt_str(body, "library_id")
+            refreshed = service.save_nfo(
+                raw_path,
+                raw_xml=raw_xml,
+                fields=fields,
+                refresh_jellyfin=refresh,
+            )
+            if lib_id:
+                _ = service.rescan_library(lib_id)
+            return jsonify({"ok": True, "jellyfin_refreshed": refreshed})
+        except (HandlerError, PayloadError) as exc:
+            return _err(str(exc), 400)
+
+    @app.post("/api/nfo/populate")
+    def api_nfo_populate() -> tuple[Response, int] | Response:  # pyright: ignore[reportUnusedFunction]
+        try:
+            body = _parse_body()
+            lib_id = JsonDecoder.get_req_str(body, "library_id")
+            item_id = JsonDecoder.get_req_str(body, "item_id")
+            unit_id = JsonDecoder.get_opt_str(body, "unit_id")
+            dst, xml, diff = service.populate_nfo_from_source(
+                lib_id, item_id, unit_id
+            )
+            return jsonify({"path": dst, "xml": xml, "diff": diff})
+        except (HandlerError, PayloadError) as exc:
+            return _err(str(exc), 400)
+
+    @app.post("/api/plan/autofix")
+    def api_plan_autofix() -> tuple[Response, int] | Response:  # pyright: ignore[reportUnusedFunction]
+        try:
+            body = _parse_body()
+            lib_id = JsonDecoder.get_req_str(body, "library_id")
+            item_id = JsonDecoder.get_opt_str(body, "item_id")
+            unit_id = JsonDecoder.get_opt_str(body, "unit_id")
+            plan = service.create_autofix_plan(
+                lib_id, item_id=item_id, unit_id=unit_id
+            )
+            return jsonify(plan.to_dict())
+        except (HandlerError, PayloadError) as exc:
+            return _err(str(exc), 400)
+
+    @app.post("/api/plan/rename")
+    def api_plan_rename() -> tuple[Response, int] | Response:  # pyright: ignore[reportUnusedFunction]
+        try:
+            body = _parse_body()
+            lib_id = JsonDecoder.get_req_str(body, "library_id")
+            item_id = JsonDecoder.get_req_str(body, "item_id")
+            unit_id = JsonDecoder.get_req_str(body, "unit_id")
+            new_dir_name = JsonDecoder.get_opt_str(body, "new_dir_name")
+            new_stem = JsonDecoder.get_opt_str(body, "new_stem")
+            plan = service.create_rename_plan(
+                lib_id,
+                item_id,
+                unit_id,
+                new_dir_name=new_dir_name,
+                new_stem=new_stem,
+            )
+            return jsonify(plan.to_dict())
+        except (HandlerError, PayloadError) as exc:
+            return _err(str(exc), 400)
+
+    @app.post("/api/plan/apply")
+    def api_plan_apply() -> tuple[Response, int] | Response:  # pyright: ignore[reportUnusedFunction]
+        try:
+            body = _parse_body()
+            plan_id = JsonDecoder.get_req_str(body, "plan_id")
+            refresh = JsonDecoder.get_bool(body, "refresh_jellyfin", False)
+            result = service.apply_plan(plan_id, refresh_jellyfin=refresh)
+            return jsonify(result.to_dict())
+        except (HandlerError, PayloadError) as exc:
+            return _err(str(exc), 400)
+
+    @app.post("/api/jellyfin/refresh")
+    def api_jellyfin_refresh() -> tuple[Response, int] | Response:  # pyright: ignore[reportUnusedFunction]
+        try:
+            service.refresh_jellyfin()
+            return jsonify({"ok": True})
+        except HandlerError as exc:
+            return _err(str(exc), 400)
+
+    @app.get("/api/artwork")
+    def api_artwork() -> tuple[Response, int] | Response:  # pyright: ignore[reportUnusedFunction]
+        raw_path = request.args.get("path", "")
+        try:
+            path = service.validate_path_in_libraries(raw_path)
+            if not path.is_file() or path.suffix.lower() not in ALLOWED_ARTWORK_EXTS:
+                return _err("Artwork file not found or unsupported.", 404)
+            return send_file(path)
+        except HandlerError as exc:
+            return _err(str(exc), 403)
+
+    return app

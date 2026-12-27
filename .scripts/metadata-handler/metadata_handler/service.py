@@ -1,0 +1,415 @@
+"""Application service coordinating scans, metadata edits, plans, and *arr/Jellyfin clients."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import final
+
+from metadata_handler.clients import (
+    JellyfinClient,
+    RadarrClient,
+    RadarrNamingConfig,
+    SonarrClient,
+    SonarrNamingConfig,
+)
+from metadata_handler.config import AppConfig
+from metadata_handler.handlers import HandlerRegistry, ScanContext
+from metadata_handler.handlers.base import load_ytdlp_info
+from metadata_handler.models import (
+    CollectionItem,
+    ExecutionResult,
+    FixPlan,
+    HandlerError,
+    LibraryRoot,
+    LibraryScan,
+    MediaUnit,
+    NfoMetadata,
+)
+from metadata_handler.naming import MediaProber
+from metadata_handler.nfo import NfoStore
+from metadata_handler.planner import FixExecutor, FixPlanner
+
+
+@final
+class LibraryService:
+    """Stateful facade used by Flask routes and tests."""
+
+    config: AppConfig
+    registry: HandlerRegistry
+    sonarr: SonarrClient | None
+    radarr: RadarrClient | None
+    jellyfin: JellyfinClient | None
+    _scans: dict[str, LibraryScan]
+    _plans: dict[str, FixPlan]
+    _context: ScanContext
+
+    def __init__(
+        self,
+        config: AppConfig,
+        *,
+        sonarr: SonarrClient | None = None,
+        radarr: RadarrClient | None = None,
+        jellyfin: JellyfinClient | None = None,
+    ) -> None:
+        self.config = config
+        self.registry = HandlerRegistry()
+        self.sonarr = (
+            sonarr
+            if sonarr is not None
+            else (SonarrClient(config.env.sonarr) if config.env.sonarr is not None else None)
+        )
+        self.radarr = (
+            radarr
+            if radarr is not None
+            else (RadarrClient(config.env.radarr) if config.env.radarr is not None else None)
+        )
+        self.jellyfin = (
+            jellyfin
+            if jellyfin is not None
+            else (
+                JellyfinClient(config.env.jellyfin)
+                if config.env.jellyfin is not None
+                else None
+            )
+        )
+        self._scans = {}
+        self._plans = {}
+        self._context = ScanContext(prober=MediaProber(use_ffprobe=config.use_ffprobe))
+
+    def close(self) -> None:
+        if self.sonarr is not None:
+            self.sonarr.close()
+        if self.radarr is not None:
+            self.radarr.close()
+        if self.jellyfin is not None:
+            self.jellyfin.close()
+
+    def _refresh_remote_context(self) -> None:
+        warnings: list[str] = []
+        if self.sonarr is not None:
+            try:
+                self._context.sonarr_naming = self.sonarr.get_naming_config()
+                series = self.sonarr.get_all_series()
+                self._context.sonarr_series = series
+                ep_map = {}
+                for s in series:
+                    try:
+                        ep_map[s.id] = self.sonarr.get_episodes(s.id)
+                    except HandlerError as exc:
+                        warnings.append(str(exc))
+                self._context.sonarr_episodes = ep_map
+            except HandlerError as exc:
+                self._context.sonarr_naming = SonarrNamingConfig()
+                warnings.append(f"Sonarr unavailable: {exc}")
+
+        if self.radarr is not None:
+            try:
+                self._context.radarr_naming = self.radarr.get_naming_config()
+                self._context.radarr_movies = self.radarr.get_all_movies()
+            except HandlerError as exc:
+                self._context.radarr_naming = RadarrNamingConfig()
+                warnings.append(f"Radarr unavailable: {exc}")
+
+        self._context.warnings = warnings
+
+    def service_status(self) -> dict[str, object]:
+        return {
+            "sonarr": {
+                "configured": self.sonarr is not None,
+                "url": self.sonarr.url if self.sonarr is not None else "",
+            },
+            "radarr": {
+                "configured": self.radarr is not None,
+                "url": self.radarr.url if self.radarr is not None else "",
+            },
+            "jellyfin": {
+                "configured": self.jellyfin is not None,
+                "url": self.jellyfin.url if self.jellyfin is not None else "",
+            },
+            "warnings": list(self._context.warnings),
+        }
+
+    def validate_path_in_libraries(self, raw_path: str) -> Path:
+        if not raw_path:
+            raise HandlerError("Missing path.")
+        candidate = Path(raw_path).resolve()
+        for lib in self.config.libraries:
+            root_resolved = lib.path.resolve()
+            if candidate == root_resolved or root_resolved in candidate.parents:
+                return candidate
+        raise HandlerError("Path is outside all configured library roots.")
+
+    def rescan_all(self) -> list[LibraryScan]:
+        self._refresh_remote_context()
+        results: list[LibraryScan] = []
+        for lib in self.config.libraries:
+            scan = self.registry.get(lib.media_type).scan(lib, self._context)
+            self._scans[lib.id] = scan
+            results.append(scan)
+        return results
+
+    def rescan_library(self, lib_id: str) -> LibraryScan:
+        lib = self._get_library(lib_id)
+        if lib.media_type in {"sonarr", "radarr"}:
+            self._refresh_remote_context()
+        scan = self.registry.get(lib.media_type).scan(lib, self._context)
+        self._scans[lib.id] = scan
+        return scan
+
+    def _get_library(self, lib_id: str) -> LibraryRoot:
+        for lib in self.config.libraries:
+            if lib.id == lib_id:
+                return lib
+        raise HandlerError(f"Unknown library ID: {lib_id}")
+
+    def get_scan(self, lib_id: str) -> LibraryScan:
+        if lib_id not in self._scans:
+            return self.rescan_library(lib_id)
+        return self._scans[lib_id]
+
+    def get_all_summaries(self) -> list[dict[str, object]]:
+        summaries: list[dict[str, object]] = []
+        for lib in self.config.libraries:
+            scan = self.get_scan(lib.id)
+            summaries.append(scan.to_summary_dict())
+        return summaries
+
+    def get_item(self, lib_id: str, item_id: str) -> CollectionItem:
+        scan = self.get_scan(lib_id)
+        for item in scan.items:
+            if item.id == item_id:
+                return item
+        raise HandlerError(f"Item not found: {item_id}")
+
+    def find_unit(self, lib_id: str, item_id: str, unit_id: str) -> tuple[CollectionItem, MediaUnit]:
+        item = self.get_item(lib_id, item_id)
+        for unit in item.units:
+            if unit.id == unit_id:
+                return item, unit
+        for season in item.seasons:
+            for unit in season.units:
+                if unit.id == unit_id:
+                    return item, unit
+        raise HandlerError(f"Unit not found: {unit_id}")
+
+    def read_nfo(self, raw_path: str) -> NfoMetadata:
+        path = self.validate_path_in_libraries(raw_path)
+        if not path.is_file():
+            raise HandlerError(f"NFO file not found: {path}")
+        return NfoStore.read(path)
+
+    def preview_nfo_save(
+        self,
+        raw_path: str,
+        *,
+        raw_xml: str | None = None,
+        fields: dict[str, object] | None = None,
+    ) -> tuple[str, str]:
+        path = self.validate_path_in_libraries(raw_path)
+        if raw_xml is not None:
+            NfoStore.validate_raw_xml(raw_xml)
+            return raw_xml, NfoStore.diff_preview(path, raw_xml)
+        if fields is None:
+            raise HandlerError("Either raw_xml or fields must be provided.")
+        meta = self._meta_from_fields(path, fields)
+        xml = NfoStore.build_xml(meta, existing_path=path)
+        return xml, NfoStore.diff_preview(path, xml)
+
+    def save_nfo(
+        self,
+        raw_path: str,
+        *,
+        raw_xml: str | None = None,
+        fields: dict[str, object] | None = None,
+        refresh_jellyfin: bool = False,
+    ) -> bool:
+        path = self.validate_path_in_libraries(raw_path)
+        xml, _ = self.preview_nfo_save(str(path), raw_xml=raw_xml, fields=fields)
+        NfoStore.write_raw(path, xml)
+        if refresh_jellyfin and self.jellyfin is not None:
+            self.jellyfin.refresh_library()
+            return True
+        return False
+
+    def populate_nfo_from_source(
+        self,
+        lib_id: str,
+        item_id: str,
+        unit_id: str | None = None,
+    ) -> tuple[str, str, str]:
+        item = self.get_item(lib_id, item_id)
+        if unit_id is None:
+            if item.media_type == "sonarr" and item.remote_id is not None:
+                series = next(
+                    (s for s in self._context.sonarr_series if s.id == item.remote_id),
+                    None,
+                )
+                if series is not None:
+                    dst = item.nfo_path or (item.dir_path / "tvshow.nfo")
+                    xml = NfoStore.from_sonarr_series(dst, series)
+                    return str(dst), xml, NfoStore.diff_preview(dst, xml)
+            if item.media_type == "radarr" and item.remote_id is not None:
+                movie = next(
+                    (m for m in self._context.radarr_movies if m.id == item.remote_id),
+                    None,
+                )
+                if movie is not None:
+                    dst = item.nfo_path or (item.dir_path / "movie.nfo")
+                    xml = NfoStore.from_radarr_movie(dst, movie)
+                    return str(dst), xml, NfoStore.diff_preview(dst, xml)
+            raise HandlerError("No remote metadata source available for this item.")
+
+        _, unit = self.find_unit(lib_id, item_id, unit_id)
+        if unit.video_path is None:
+            raise HandlerError("Selected unit has no video file.")
+        dst = unit.nfo_path or (unit.dir_path / f"{unit.video_path.stem}.nfo")
+
+        if item.media_type == "sonarr" and item.remote_id is not None:
+            eps = self._context.sonarr_episodes.get(item.remote_id, [])
+            matched_ep = next(
+                (
+                    e
+                    for e in eps
+                    if (
+                        unit.season is not None
+                        and unit.episode is not None
+                        and e.season_number == unit.season
+                        and e.episode_number == unit.episode
+                    )
+                    or (unit.air_date and e.air_date == unit.air_date)
+                ),
+                None,
+            )
+            if matched_ep is not None:
+                xml = NfoStore.from_sonarr_episode(dst, matched_ep)
+                return str(dst), xml, NfoStore.diff_preview(dst, xml)
+
+        if item.media_type == "radarr" and item.remote_id is not None:
+            movie = next(
+                (m for m in self._context.radarr_movies if m.id == item.remote_id),
+                None,
+            )
+            if movie is not None:
+                dst = item.nfo_path or (item.dir_path / "movie.nfo")
+                xml = NfoStore.from_radarr_movie(dst, movie)
+                return str(dst), xml, NfoStore.diff_preview(dst, xml)
+
+        if item.media_type in {"youtube", "music-videos"}:
+            _, info = load_ytdlp_info(unit.dir_path, unit.video_path.stem)
+            if info is not None:
+                xml = (
+                    NfoStore.from_ytdlp_music_video(dst, info, item.title)
+                    if item.media_type == "music-videos"
+                    else NfoStore.from_ytdlp_episode(
+                        dst, info, unit.season, unit.episode
+                    )
+                )
+                return str(dst), xml, NfoStore.diff_preview(dst, xml)
+
+        raise HandlerError("No source metadata available to populate this NFO.")
+
+    @staticmethod
+    def _meta_from_fields(path: Path, fields: dict[str, object]) -> NfoMetadata:
+        def _s(key: str) -> str:
+            val = fields.get(key, "")
+            return val if isinstance(val, str) else str(val)
+
+        def _list(key: str) -> list[str]:
+            val = fields.get(key, [])
+            if isinstance(val, list):
+                return [str(v).strip() for v in val if str(v).strip()]
+            if isinstance(val, str):
+                return [p.strip() for p in val.split(",") if p.strip()]
+            return []
+
+        lock_raw = fields.get("lockdata", False)
+        return NfoMetadata(
+            path=path,
+            root_tag=_s("root_tag") or "movie",
+            title=_s("title"),
+            sort_title=_s("sort_title"),
+            year=_s("year"),
+            plot=_s("plot"),
+            aired=_s("aired"),
+            season=_s("season"),
+            episode=_s("episode"),
+            imdb_id=_s("imdb_id"),
+            tmdb_id=_s("tmdb_id"),
+            tvdb_id=_s("tvdb_id"),
+            youtube_id=_s("youtube_id"),
+            studio=_s("studio"),
+            tags=_list("tags"),
+            genres=_list("genres"),
+            lockdata=bool(lock_raw),
+        )
+
+    def create_autofix_plan(
+        self,
+        lib_id: str,
+        *,
+        item_id: str | None = None,
+        unit_id: str | None = None,
+    ) -> FixPlan:
+        scan = self.get_scan(lib_id)
+        handler = self.registry.get(scan.root.media_type)
+        actions, warnings = handler.build_autofix_actions(
+            scan,
+            self._context,
+            item_id=item_id,
+            unit_id=unit_id,
+        )
+        scope = (
+            f"Unit {unit_id}"
+            if unit_id is not None
+            else (f"Item {item_id}" if item_id is not None else scan.root.name)
+        )
+        plan = FixPlanner.build_plan(
+            library_id=lib_id,
+            scope=scope,
+            actions=actions,
+            warnings=warnings,
+        )
+        self._plans[plan.plan_id] = plan
+        return plan
+
+    def create_rename_plan(
+        self,
+        lib_id: str,
+        item_id: str,
+        unit_id: str,
+        *,
+        new_dir_name: str | None,
+        new_stem: str | None,
+    ) -> FixPlan:
+        _, unit = self.find_unit(lib_id, item_id, unit_id)
+        plan = FixPlanner.build_manual_rename_plan(
+            library_id=lib_id,
+            unit=unit,
+            new_dir_name=new_dir_name,
+            new_stem=new_stem,
+        )
+        self._plans[plan.plan_id] = plan
+        return plan
+
+    def apply_plan(
+        self,
+        plan_id: str,
+        *,
+        refresh_jellyfin: bool = False,
+    ) -> ExecutionResult:
+        plan = self._plans.pop(plan_id, None)
+        if plan is None:
+            raise HandlerError("Plan expired or not found. Preview it again.")
+        executor = FixExecutor(
+            sonarr=self.sonarr,
+            radarr=self.radarr,
+            jellyfin=self.jellyfin,
+        )
+        result = executor.execute(plan, refresh_jellyfin=refresh_jellyfin)
+        _ = self.rescan_library(plan.library_id)
+        return result
+
+    def refresh_jellyfin(self) -> None:
+        if self.jellyfin is None:
+            raise HandlerError("Jellyfin is not configured in .env.")
+        self.jellyfin.refresh_library()

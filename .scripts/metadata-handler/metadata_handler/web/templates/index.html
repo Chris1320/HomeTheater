@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>HomeTheater Metadata Handler</title>
+  <link rel="stylesheet" href="/static/app.css">
+  <script defer src="/static/app.js"></script>
+</head>
+<body>
+  <header class="app-header">
+    <div class="brand">
+      <h1>HomeTheater Metadata Handler</h1>
+      <div id="service-status" class="status-pills" aria-label="Service connection status"></div>
+    </div>
+    <div class="header-actions">
+      <button type="button" id="btn-rescan-all" class="btn btn-secondary">Rescan all</button>
+      <button type="button" id="btn-refresh-jellyfin" class="btn btn-primary">Refresh Jellyfin</button>
+    </div>
+  </header>
+
+  <div class="app-shell">
+    <aside class="sidebar" aria-label="Libraries">
+      <nav aria-label="Configured media libraries">
+        <h2>Libraries</h2>
+        <ul id="library-list" class="library-list"></ul>
+      </nav>
+    </aside>
+
+    <main class="workspace">
+      <section class="toolbar" aria-label="Library controls">
+        <div class="toolbar-title">
+          <h2 id="active-library-title">Select a library</h2>
+          <p id="active-library-path" class="muted mono"></p>
+        </div>
+        <div class="toolbar-actions">
+          <button type="button" id="btn-rescan-lib" class="btn btn-secondary" disabled>Rescan library</button>
+          <button type="button" id="btn-fix-lib" class="btn btn-accent" disabled>Preview library autofix</button>
+        </div>
+      </section>
+
+      <search class="filter-bar">
+        <label for="search-input" class="sr-only">Filter items</label>
+        <input type="search" id="search-input" placeholder="Search title, folder, or IMDb ID...">
+        <div class="filter-chips" role="group" aria-label="Severity filter">
+          <button type="button" class="chip is-active" data-filter="all">All</button>
+          <button type="button" class="chip" data-filter="errors">Errors</button>
+          <button type="button" class="chip" data-filter="warnings">Warnings</button>
+          <button type="button" class="chip" data-filter="healthy">Healthy</button>
+        </div>
+      </search>
+
+      <div id="notice-banner" class="notice" hidden aria-live="polite"></div>
+
+      <div class="content-grid">
+        <section class="panel list-panel" aria-labelledby="collection-heading">
+          <h3 id="collection-heading">Items</h3>
+          <ul id="item-list" class="item-list"></ul>
+        </section>
+
+        <section class="panel detail-panel" aria-labelledby="detail-heading">
+          <div id="detail-empty" class="empty-state">
+            <h3 id="detail-heading">No item selected</h3>
+            <p class="muted">Pick a show, movie, or artist to inspect files, artwork, and NFO metadata.</p>
+          </div>
+          <div id="detail-content" hidden></div>
+        </section>
+      </div>
+    </main>
+  </div>
+
+  <dialog id="confirm-dialog" closedby="any" aria-labelledby="confirm-title">
+    <div class="dialog-header">
+      <h1 id="confirm-title">Preview changes</h1>
+      <button type="button" id="confirm-close-x" class="btn-icon" aria-label="Close dialog">X</button>
+    </div>
+    <p id="confirm-scope" class="muted"></p>
+    <div id="confirm-warnings" class="dialog-warnings" hidden></div>
+    <ul id="confirm-actions" class="action-list"></ul>
+    <label class="checkbox-row">
+      <input type="checkbox" id="confirm-refresh-jf" checked>
+      <span>Refresh Jellyfin library after applying</span>
+    </label>
+    <form method="dialog" class="dialog-footer">
+      <button type="submit" value="cancel" class="btn btn-secondary" autofocus>Cancel</button>
+      <button type="submit" value="confirm" id="confirm-apply-btn" class="btn btn-primary">Confirm and apply</button>
+    </form>
+  </dialog>
+
+  <dialog id="nfo-dialog" closedby="any" aria-labelledby="nfo-title">
+    <div class="dialog-header">
+      <h1 id="nfo-title">Edit NFO metadata</h1>
+      <button type="button" id="nfo-close-x" class="btn-icon" aria-label="Close NFO editor">X</button>
+    </div>
+    <p id="nfo-path-label" class="muted mono"></p>
+    <div class="tab-row" role="tablist" aria-label="Editor mode">
+      <button type="button" class="tab-btn is-active" data-tab="structured" role="tab" aria-selected="true">Structured</button>
+      <button type="button" class="tab-btn" data-tab="raw" role="tab" aria-selected="false">Raw XML</button>
+      <button type="button" class="btn btn-secondary" id="btn-nfo-populate">Fill from source</button>
+    </div>
+
+    <div id="nfo-structured-panel" class="nfo-form">
+      <div class="field-grid">
+        <label>Title <input type="text" id="nfo-field-title"></label>
+        <label>Sort title <input type="text" id="nfo-field-sort-title"></label>
+        <label>Year <input type="text" id="nfo-field-year"></label>
+        <label>Aired / premiered <input type="text" id="nfo-field-aired" placeholder="YYYY-MM-DD"></label>
+        <label>Season <input type="text" id="nfo-field-season"></label>
+        <label>Episode <input type="text" id="nfo-field-episode"></label>
+        <label>IMDb ID <input type="text" id="nfo-field-imdb"></label>
+        <label>TMDB ID <input type="text" id="nfo-field-tmdb"></label>
+        <label>TVDB ID <input type="text" id="nfo-field-tvdb"></label>
+        <label>YouTube ID <input type="text" id="nfo-field-youtube"></label>
+        <label>Studio <input type="text" id="nfo-field-studio"></label>
+        <label>Genres (comma separated) <input type="text" id="nfo-field-genres"></label>
+        <label class="field-span">Tags (comma separated) <input type="text" id="nfo-field-tags"></label>
+        <label class="field-span">Plot <textarea id="nfo-field-plot" rows="4"></textarea></label>
+      </div>
+      <label class="checkbox-row">
+        <input type="checkbox" id="nfo-field-lockdata">
+        <span>Lock metadata in Jellyfin (lockdata)</span>
+      </label>
+    </div>
+
+    <div id="nfo-raw-panel" hidden>
+      <label for="nfo-raw-textarea" class="sr-only">Raw NFO XML</label>
+      <textarea id="nfo-raw-textarea" class="mono raw-xml" rows="16"></textarea>
+    </div>
+
+    <pre id="nfo-diff-preview" class="diff-box" role="region" aria-label="XML diff preview" tabindex="0" hidden><code></code></pre>
+
+    <div class="dialog-footer">
+      <button type="button" id="nfo-preview-btn" class="btn btn-secondary">Preview diff</button>
+      <button type="button" id="nfo-cancel-btn" class="btn btn-secondary" autofocus>Cancel</button>
+      <button type="button" id="nfo-save-btn" class="btn btn-primary">Save NFO</button>
+    </div>
+  </dialog>
+
+  <dialog id="rename-dialog" closedby="any" aria-labelledby="rename-title">
+    <div class="dialog-header">
+      <h1 id="rename-title">Rename bundle</h1>
+      <button type="button" id="rename-close-x" class="btn-icon" aria-label="Close rename dialog">X</button>
+    </div>
+    <p class="muted">Renaming moves the video, NFO, thumbnail, subtitles, .info.json, and .trickplay folder together.</p>
+    <div class="nfo-form">
+      <label>Folder name <input type="text" id="rename-dir-input"></label>
+      <label>File stem (no extension) <input type="text" id="rename-stem-input"></label>
+    </div>
+    <div class="dialog-footer">
+      <button type="button" id="rename-cancel-btn" class="btn btn-secondary" autofocus>Cancel</button>
+      <button type="button" id="rename-preview-btn" class="btn btn-primary">Preview rename</button>
+    </div>
+  </dialog>
+</body>
+</html>
