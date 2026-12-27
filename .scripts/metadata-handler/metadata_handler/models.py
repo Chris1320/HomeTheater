@@ -463,6 +463,7 @@ class ExecutionResult:
     errors: list[str]
     jellyfin_refreshed: bool
     arr_synced: list[str]
+    library_id: str = ""
 
     def to_dict(self) -> dict[str, object]:
         return {
@@ -470,4 +471,5 @@ class ExecutionResult:
             "errors": list(self.errors),
             "jellyfin_refreshed": self.jellyfin_refreshed,
             "arr_synced": list(self.arr_synced),
+            "library_id": self.library_id,
         }
