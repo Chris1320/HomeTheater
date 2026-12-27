@@ -612,7 +612,7 @@ class TitleSanitizer:
         colon_mode: int | str = 4,
         custom_colon: str = "",
         *,
-        use_arr_char_map: bool = True,
+        use_arr_char_map: bool = False,
     ) -> str:
         if replace_illegal:
             s = cls.apply_colon_replacement(text, colon_mode, custom_colon)
@@ -817,6 +817,7 @@ class NamingFormatter:
             config.replace_illegal_characters,
             config.colon_replacement_format,
             config.custom_colon_replacement_format,
+            use_arr_char_map=True,
         )
 
     @classmethod
@@ -829,6 +830,7 @@ class NamingFormatter:
                 config.replace_illegal_characters,
                 config.colon_replacement_format,
                 config.custom_colon_replacement_format,
+                use_arr_char_map=True,
             )
         rendered = cls._render_template(
             config.season_folder_format,
@@ -840,6 +842,7 @@ class NamingFormatter:
             config.replace_illegal_characters,
             config.colon_replacement_format,
             config.custom_colon_replacement_format,
+            use_arr_char_map=True,
         )
 
     @classmethod
@@ -910,6 +913,7 @@ class NamingFormatter:
                 config.replace_illegal_characters,
                 config.colon_replacement_format,
                 config.custom_colon_replacement_format,
+                use_arr_char_map=True,
             )
             if cleaned:
                 rendered_parts.append(cleaned)
@@ -941,6 +945,7 @@ class NamingFormatter:
             rendered,
             config.replace_illegal_characters,
             config.colon_replacement_format,
+            use_arr_char_map=True,
         )
 
     @classmethod
@@ -977,6 +982,7 @@ class NamingFormatter:
             rendered,
             config.replace_illegal_characters,
             config.colon_replacement_format,
+            use_arr_char_map=True,
         )
 
     @staticmethod
@@ -1023,8 +1029,6 @@ class NamingFormatter:
         date = info.effective_date()
         if not title or not vid_id:
             return None
-        stem = TitleSanitizer.sanitize_component(
-            f"{title} [{vid_id}]", True, 4, use_arr_char_map=False
-        )
+        stem = TitleSanitizer.sanitize_component(f"{title} [{vid_id}]", True, 4)
         folder = f"[{date}] {stem}" if date else stem
         return folder, stem

@@ -55,7 +55,12 @@ class FixPlanner:
             if action.action_type in {"move_file", "rename_dir", "write_nfo"}:
                 key = action.dst.lower()
                 if key in seen_dsts:
-                    collisions.append(f"Destination collision: {action.dst}")
+                    prev = seen_dsts[key]
+                    if not (
+                        prev.action_type == "move_file"
+                        and action.action_type == "write_nfo"
+                    ):
+                        collisions.append(f"Destination collision: {action.dst}")
                 else:
                     seen_dsts[key] = action
         if collisions:

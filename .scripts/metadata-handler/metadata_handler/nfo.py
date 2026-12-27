@@ -199,6 +199,24 @@ class NfoStore:
         return "".join(diff)
 
     @staticmethod
+    def update_episode_numbers(
+        nfo_path: Path,
+        *,
+        season: int | None = None,
+        episode: int | None = None,
+    ) -> str:
+        try:
+            raw_xml = nfo_path.read_text(encoding="utf-8-sig")
+            root = ET.fromstring(raw_xml)
+        except (OSError, ET.ParseError) as exc:
+            raise HandlerError(f"Failed to read NFO {nfo_path}: {exc}") from exc
+        if season is not None:
+            _set_or_create(root, "season", str(season))
+        if episode is not None:
+            _set_or_create(root, "episode", str(episode))
+        return _serialize_tree(root)
+
+    @staticmethod
     def from_ytdlp_episode(
         nfo_path: Path,
         info: YtDlpMetadata,

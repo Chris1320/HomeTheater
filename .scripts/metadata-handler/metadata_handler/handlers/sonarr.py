@@ -472,7 +472,8 @@ class SonarrHandler(LibraryHandler):
                         severity="error",
                         message=f"NFO <season>{ep_nfo.season}</season> disagrees with S{parsed_season:02d}.",
                         path=ep_nfo_path.relative_to(root.path).as_posix() if ep_nfo_path else rel_ep_dir,
-                        fixable=False,
+                        fixable=True,
+                        fix_kind="sync_nfo_season_episode",
                     )
                 )
             if (
@@ -486,7 +487,8 @@ class SonarrHandler(LibraryHandler):
                         severity="error",
                         message=f"NFO <episode>{ep_nfo.episode}</episode> disagrees with E{parsed_episode:02d}.",
                         path=ep_nfo_path.relative_to(root.path).as_posix() if ep_nfo_path else rel_ep_dir,
-                        fixable=False,
+                        fixable=True,
+                        fix_kind="sync_nfo_season_episode",
                     )
                 )
 
@@ -654,6 +656,7 @@ class SonarrHandler(LibraryHandler):
         actions: list[PlanAction] = []
         warnings: list[str] = []
         nfo_only = fix_kind == "generate_episode_nfo"
+        nfo_sync_only = fix_kind == "sync_nfo_season_episode"
 
         target_items = [
             it for it in scan.items if item_id is None or it.id == item_id
@@ -707,15 +710,46 @@ class SonarrHandler(LibraryHandler):
                         else unit.dir_path
                     )
                     target_stem = unit.expected_stem or unit.video_path.stem
-                    actions.extend(
-                        build_bundle_rename_actions(
-                            unit,
-                            target_dir=target_dir,
-                            target_stem=target_stem,
-                            thumb_rename_to_dash_thumb=True,
-                            fix_kind="rename_episode_bundle",
+                    if not nfo_sync_only:
+                        actions.extend(
+                            build_bundle_rename_actions(
+                                unit,
+                                target_dir=target_dir,
+                                target_stem=target_stem,
+                                thumb_rename_to_dash_thumb=True,
+                                fix_kind="rename_episode_bundle",
+                            )
                         )
+                    has_season_mismatch = any(
+                        i.code == "nfo_season_mismatch" for i in unit.issues
                     )
+                    has_episode_mismatch = any(
+                        i.code == "nfo_episode_mismatch" for i in unit.issues
+                    )
+                    if unit.nfo_path is not None and (
+                        has_season_mismatch or has_episode_mismatch
+                    ):
+                        nfo_dst = (
+                            unit.nfo_path
+                            if nfo_sync_only
+                            else (target_dir / f"{target_stem}.nfo")
+                        )
+                        xml = NfoStore.update_episode_numbers(
+                            unit.nfo_path,
+                            season=unit.season if has_season_mismatch else None,
+                            episode=unit.episode if has_episode_mismatch else None,
+                        )
+                        actions.append(
+                            PlanAction(
+                                action_type="write_nfo",
+                                src="",
+                                dst=str(nfo_dst),
+                                description=f"Update <season>/<episode> in {nfo_dst.name}",
+                                xml_preview=NfoStore.diff_preview(unit.nfo_path, xml),
+                                nfo_content=xml,
+                                fix_kind="sync_nfo_season_episode",
+                            )
+                        )
                     if unit.nfo_path is None:
                         ep_match = self._find_episode(
                             episodes, unit.season, unit.episode, unit.air_date

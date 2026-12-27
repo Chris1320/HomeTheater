@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import Protocol, cast, final
 
@@ -10,7 +11,16 @@ from mutagen.easyid3 import EasyID3  # pyright: ignore[reportMissingTypeStubs]
 from mutagen.easymp4 import EasyMP4  # pyright: ignore[reportMissingTypeStubs]
 
 from metadata_handler.models import AudioTagMetadata, HandlerError
-from metadata_handler.naming import TitleSanitizer
+
+_PICARD_ILLEGAL_RE = re.compile(r'[<>:"/\\|?*]')
+_CONTROL_CHARS_RE = re.compile(r"[\x00-\x1f]")
+
+
+def _sanitize_picard_component(text: str) -> str:
+    """Replace Windows-illegal characters with '_' to match MusicBrainz Picard defaults."""
+    s = _PICARD_ILLEGAL_RE.sub("_", text)
+    s = _CONTROL_CHARS_RE.sub("", s)
+    return s.strip().rstrip(".")
 
 AUDIO_EXTENSIONS = frozenset(
     {
@@ -254,11 +264,11 @@ class AudioTagStore:
             return None
 
         artist_raw = albumartist_joined or artist_joined
-        artist_folder = TitleSanitizer.sanitize_component(artist_raw, True, 4)
+        artist_folder = _sanitize_picard_component(artist_raw)
 
         album_raw = meta.album.strip()
         if album_raw:
-            album_folder = TitleSanitizer.sanitize_component(album_raw, True, 4)
+            album_folder = _sanitize_picard_component(album_raw)
         else:
             album_folder = "[standalone recordings]"
 
@@ -271,7 +281,7 @@ class AudioTagStore:
             track_prefix = f"{meta.track_number:02d} - "
 
         raw_stem = f"{disc_prefix}{track_prefix}{artist_joined} - {title}"
-        track_stem = TitleSanitizer.sanitize_component(raw_stem, True, 4)
+        track_stem = _sanitize_picard_component(raw_stem)
         if not artist_folder or not album_folder or not track_stem:
             return None
         return artist_folder, album_folder, track_stem
