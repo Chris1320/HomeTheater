@@ -1,0 +1,280 @@
+"""Safe `.nfo` XML reading, writing, generation, and unified diff previews."""
+
+from __future__ import annotations
+
+import difflib
+import xml.etree.ElementTree as ET
+from pathlib import Path
+from typing import final
+
+from metadata_handler.clients import RadarrMovie, SonarrEpisode, SonarrSeries
+from metadata_handler.models import HandlerError, NfoMetadata
+from metadata_handler.naming import YtDlpMetadata
+
+
+def _child_text(root: ET.Element, tag: str) -> str:
+    node = root.find(tag)
+    if node is None or node.text is None:
+        return ""
+    return node.text.strip()
+
+
+def _set_or_create(root: ET.Element, tag: str, value: str) -> None:
+    node = root.find(tag)
+    if value == "":
+        if node is not None:
+            root.remove(node)
+        return
+    if node is None:
+        node = ET.SubElement(root, tag)
+    node.text = value
+
+
+def _set_unique_id(
+    root: ET.Element, id_type: str, value: str, *, default: bool = False
+) -> None:
+    existing: ET.Element | None = None
+    for elem in root.findall("uniqueid"):
+        if elem.get("type", "").lower() == id_type.lower():
+            existing = elem
+            break
+    if value == "":
+        if existing is not None:
+            root.remove(existing)
+        return
+    if existing is None:
+        existing = ET.SubElement(root, "uniqueid", {"type": id_type})
+    existing.text = value
+    if default:
+        existing.set("default", "true")
+
+
+def _extract_unique_id(root: ET.Element, id_type: str) -> str:
+    for elem in root.findall("uniqueid"):
+        if elem.get("type", "").lower() == id_type.lower() and elem.text:
+            return elem.text.strip()
+    return ""
+
+
+def _serialize_tree(root: ET.Element) -> str:
+    ET.indent(root, space="  ")
+    raw = ET.tostring(root, encoding="unicode", xml_declaration=False)
+    return '<?xml version="1.0" encoding="utf-8" standalone="yes"?>\n' + raw + "\n"
+
+
+@final
+class NfoStore:
+    """Read, validate, generate, diff, and persist Kodi/Jellyfin NFO XML files."""
+
+    @staticmethod
+    def read(path: Path) -> NfoMetadata:
+        try:
+            raw_xml = path.read_text(encoding="utf-8-sig")
+        except OSError as exc:
+            raise HandlerError(f"Failed to read NFO {path}: {exc}") from exc
+        try:
+            root = ET.fromstring(raw_xml)
+        except ET.ParseError as exc:
+            raise HandlerError(f"Malformed NFO XML in {path}: {exc}") from exc
+
+        imdb_id = _child_text(root, "imdbid") or _child_text(root, "imdb_id")
+        if not imdb_id:
+            imdb_id = _extract_unique_id(root, "imdb")
+        tmdb_id = _child_text(root, "tmdbid") or _extract_unique_id(root, "tmdb")
+        tvdb_id = _child_text(root, "tvdbid") or _extract_unique_id(root, "tvdb")
+        youtube_id = _extract_unique_id(root, "youtube")
+
+        tags = [el.text.strip() for el in root.findall("tag") if el.text and el.text.strip()]
+        genres = [
+            el.text.strip() for el in root.findall("genre") if el.text and el.text.strip()
+        ]
+        lock_raw = _child_text(root, "lockdata").lower()
+
+        return NfoMetadata(
+            path=path,
+            root_tag=root.tag,
+            title=_child_text(root, "title"),
+            sort_title=_child_text(root, "sorttitle"),
+            year=_child_text(root, "year"),
+            plot=_child_text(root, "plot"),
+            aired=_child_text(root, "aired") or _child_text(root, "premiered"),
+            season=_child_text(root, "season"),
+            episode=_child_text(root, "episode"),
+            imdb_id=imdb_id,
+            tmdb_id=tmdb_id,
+            tvdb_id=tvdb_id,
+            youtube_id=youtube_id,
+            studio=_child_text(root, "studio"),
+            tags=tags,
+            genres=genres,
+            lockdata=lock_raw in {"true", "1", "yes"},
+            raw_xml=raw_xml,
+        )
+
+    @staticmethod
+    def build_xml(meta: NfoMetadata, existing_path: Path | None = None) -> str:
+        root: ET.Element
+        if existing_path is not None and existing_path.is_file():
+            try:
+                existing_raw = existing_path.read_text(encoding="utf-8-sig")
+                root = ET.fromstring(existing_raw)
+            except (OSError, ET.ParseError):
+                root = ET.Element(meta.root_tag or "movie")
+        else:
+            root = ET.Element(meta.root_tag or "movie")
+
+        _set_or_create(root, "title", meta.title.strip())
+        _set_or_create(root, "sorttitle", meta.sort_title.strip())
+        _set_or_create(root, "year", meta.year.strip())
+        _set_or_create(root, "plot", meta.plot.strip())
+        if root.tag in {"episodedetails", "musicvideo"}:
+            _set_or_create(root, "aired", meta.aired.strip())
+        else:
+            _set_or_create(root, "premiered", meta.aired.strip())
+
+        if root.tag in {"episodedetails", "season"}:
+            _set_or_create(root, "season", meta.season.strip())
+        if root.tag == "episodedetails":
+            _set_or_create(root, "episode", meta.episode.strip())
+
+        if meta.studio.strip() or root.find("studio") is not None:
+            _set_or_create(root, "studio", meta.studio.strip())
+
+        _set_unique_id(root, "imdb", meta.imdb_id.strip())
+        _set_unique_id(root, "tmdb", meta.tmdb_id.strip())
+        _set_unique_id(root, "tvdb", meta.tvdb_id.strip())
+        _set_unique_id(root, "youtube", meta.youtube_id.strip())
+        if meta.imdb_id.strip() or root.find("imdbid") is not None:
+            _set_or_create(root, "imdbid", meta.imdb_id.strip())
+        if meta.tmdb_id.strip() or root.find("tmdbid") is not None:
+            _set_or_create(root, "tmdbid", meta.tmdb_id.strip())
+        if meta.tvdb_id.strip() or root.find("tvdbid") is not None:
+            _set_or_create(root, "tvdbid", meta.tvdb_id.strip())
+
+        for tag_name in ("tag", "genre"):
+            for existing in list(root.findall(tag_name)):
+                root.remove(existing)
+        for value in meta.tags:
+            cleaned = value.strip()
+            if cleaned:
+                el = ET.SubElement(root, "tag")
+                el.text = cleaned
+        for value in meta.genres:
+            cleaned = value.strip()
+            if cleaned:
+                el = ET.SubElement(root, "genre")
+                el.text = cleaned
+
+        _set_or_create(root, "lockdata", "true" if meta.lockdata else "false")
+        return _serialize_tree(root)
+
+    @staticmethod
+    def validate_raw_xml(raw_xml: str) -> None:
+        try:
+            _ = ET.fromstring(raw_xml)
+        except ET.ParseError as exc:
+            raise HandlerError(f"Invalid XML: {exc}") from exc
+
+    @staticmethod
+    def write_raw(path: Path, raw_xml: str) -> None:
+        NfoStore.validate_raw_xml(raw_xml)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        _ = path.write_text(raw_xml, encoding="utf-8")
+
+    @staticmethod
+    def diff_preview(path: Path, new_xml: str) -> str:
+        old_lines: list[str] = []
+        if path.is_file():
+            try:
+                old_lines = path.read_text(encoding="utf-8-sig").splitlines(keepends=True)
+            except OSError:
+                old_lines = []
+        new_lines = new_xml.splitlines(keepends=True)
+        diff = difflib.unified_diff(
+            old_lines,
+            new_lines,
+            fromfile=f"a/{path.name}",
+            tofile=f"b/{path.name}",
+        )
+        return "".join(diff)
+
+    @staticmethod
+    def from_ytdlp_episode(
+        nfo_path: Path,
+        info: YtDlpMetadata,
+        season: int | None,
+        episode: int | None,
+    ) -> str:
+        meta = NfoMetadata(
+            path=nfo_path,
+            root_tag="episodedetails",
+            title=info.effective_title(),
+            year=info.effective_year(),
+            plot=info.description.strip(),
+            aired=info.effective_date(),
+            season=str(season) if season is not None else "",
+            episode=str(episode) if episode is not None else "",
+            youtube_id=info.id.strip(),
+            studio=(info.channel or info.uploader).strip(),
+            lockdata=False,
+        )
+        return NfoStore.build_xml(meta, existing_path=nfo_path)
+
+    @staticmethod
+    def from_ytdlp_music_video(nfo_path: Path, info: YtDlpMetadata, artist: str) -> str:
+        meta = NfoMetadata(
+            path=nfo_path,
+            root_tag="musicvideo",
+            title=info.effective_title(),
+            year=info.effective_year(),
+            plot=info.description.strip(),
+            aired=info.effective_date(),
+            youtube_id=info.id.strip(),
+            studio=(info.channel or info.uploader or artist).strip(),
+            genres=["Music Video"],
+            lockdata=False,
+        )
+        return NfoStore.build_xml(meta, existing_path=nfo_path)
+
+    @staticmethod
+    def from_sonarr_series(nfo_path: Path, series: SonarrSeries) -> str:
+        meta = NfoMetadata(
+            path=nfo_path,
+            root_tag="tvshow",
+            title=series.title,
+            year=str(series.year) if series.year else "",
+            plot=series.overview,
+            imdb_id=series.imdb_id,
+            tvdb_id=str(series.tvdb_id) if series.tvdb_id else "",
+            lockdata=False,
+        )
+        return NfoStore.build_xml(meta, existing_path=nfo_path)
+
+    @staticmethod
+    def from_sonarr_episode(nfo_path: Path, episode: SonarrEpisode) -> str:
+        meta = NfoMetadata(
+            path=nfo_path,
+            root_tag="episodedetails",
+            title=(episode.title or "").strip(),
+            year=episode.air_date[:4] if episode.air_date else "",
+            plot=episode.overview,
+            aired=episode.air_date or "",
+            season=str(episode.season_number),
+            episode=str(episode.episode_number),
+            lockdata=False,
+        )
+        return NfoStore.build_xml(meta, existing_path=nfo_path)
+
+    @staticmethod
+    def from_radarr_movie(nfo_path: Path, movie: RadarrMovie) -> str:
+        meta = NfoMetadata(
+            path=nfo_path,
+            root_tag="movie",
+            title=movie.title,
+            year=str(movie.year) if movie.year else "",
+            plot=movie.overview,
+            imdb_id=movie.imdb_id,
+            tmdb_id=str(movie.tmdb_id) if movie.tmdb_id else "",
+            lockdata=False,
+        )
+        return NfoStore.build_xml(meta, existing_path=nfo_path)
