@@ -122,3 +122,77 @@ details.season-block[open] > summary .chevron-icon {
 .diff-hunk {
   color: rgb(125, 211, 252);
 }
+
+/* Git-style path diff cards and per-character highlights */
+.git-diff {
+  border: 1px solid rgb(30, 41, 59);
+  border-radius: 0.625rem;
+  background: rgba(2, 6, 23, 0.92);
+  overflow: hidden;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 11px;
+  line-height: 1.55;
+}
+
+.git-diff-header {
+  padding: 0.3rem 0.65rem;
+  background: rgba(15, 23, 42, 0.9);
+  border-bottom: 1px solid rgb(30, 41, 59);
+  color: rgb(148, 163, 184);
+  word-break: break-all;
+}
+
+.git-diff-row {
+  display: grid;
+  grid-template-columns: 1.5rem minmax(0, 1fr);
+  align-items: stretch;
+}
+
+.git-diff-gutter {
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding: 0.25rem 0;
+  font-weight: 700;
+  user-select: none;
+}
+
+.git-diff-code {
+  padding: 0.25rem 0.6rem;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+
+.git-diff-row.is-del {
+  background: rgba(239, 68, 68, 0.11);
+  color: rgb(254, 202, 202);
+}
+
+.git-diff-row.is-del .git-diff-gutter {
+  background: rgba(239, 68, 68, 0.2);
+  color: rgb(252, 165, 165);
+}
+
+.git-diff-row.is-add {
+  background: rgba(16, 185, 129, 0.11);
+  color: rgb(167, 243, 208);
+}
+
+.git-diff-row.is-add .git-diff-gutter {
+  background: rgba(16, 185, 129, 0.2);
+  color: rgb(110, 231, 183);
+}
+
+.diff-char-del {
+  background: rgba(239, 68, 68, 0.42);
+  color: rgb(255, 241, 242);
+  border-radius: 0.2rem;
+  padding: 0 0.08rem;
+}
+
+.diff-char-add {
+  background: rgba(16, 185, 129, 0.38);
+  color: rgb(236, 253, 245);
+  border-radius: 0.2rem;
+  padding: 0 0.08rem;
+}
