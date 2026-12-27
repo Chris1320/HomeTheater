@@ -47,6 +47,8 @@ class LibraryService:
     _scans: dict[str, LibraryScan]
     _plans: dict[str, FixPlan]
     _context: ScanContext
+    _sonarr_warnings: list[str]
+    _radarr_warnings: list[str]
 
     def __init__(
         self,
@@ -80,6 +82,8 @@ class LibraryService:
         self._scans = {}
         self._plans = {}
         self._context = ScanContext(prober=MediaProber(use_ffprobe=config.use_ffprobe))
+        self._sonarr_warnings = []
+        self._radarr_warnings = []
 
     def close(self) -> None:
         if self.sonarr is not None:
@@ -89,48 +93,85 @@ class LibraryService:
         if self.jellyfin is not None:
             self.jellyfin.close()
 
-    def _refresh_remote_context(self) -> None:
-        warnings: list[str] = []
+    def _refresh_remote_context(self, media_types: set[str] | None = None) -> None:
+        refresh_sonarr = self.sonarr is not None and (
+            media_types is None or "sonarr" in media_types
+        )
+        refresh_radarr = self.radarr is not None and (
+            media_types is None or "radarr" in media_types
+        )
+        if not refresh_sonarr and not refresh_radarr:
+            return
+
         started = time.perf_counter()
-        if self.sonarr is not None:
+        if refresh_sonarr and self.sonarr is not None:
+            sonarr_warnings: list[str] = []
             try:
                 self._context.sonarr_naming = self.sonarr.get_naming_config()
                 series = self.sonarr.get_all_series()
                 self._context.sonarr_series = series
                 ep_map = {}
+                ep_files_map: dict[int, set[str]] = {}
+                sonarr_renames = {}
                 for s in series:
                     try:
                         ep_map[s.id] = self.sonarr.get_episodes(s.id)
                     except HandlerError as exc:
                         logger.warning("Failed to fetch episodes for Sonarr series #{}: {}", s.id, exc)
-                        warnings.append(str(exc))
+                        sonarr_warnings.append(str(exc))
+                    try:
+                        ep_files_map[s.id] = self.sonarr.get_episode_file_paths(s.id)
+                    except HandlerError as exc:
+                        logger.warning("Failed to fetch episode files for Sonarr series #{}: {}", s.id, exc)
+                        sonarr_warnings.append(str(exc))
+                    try:
+                        sonarr_renames[s.id] = self.sonarr.get_rename_previews(s.id)
+                    except HandlerError as exc:
+                        logger.warning("Failed to fetch rename previews for Sonarr series #{}: {}", s.id, exc)
+                        sonarr_warnings.append(str(exc))
                 self._context.sonarr_episodes = ep_map
+                self._context.sonarr_episode_files = ep_files_map
+                self._context.sonarr_renames = sonarr_renames
             except HandlerError as exc:
                 self._context.sonarr_naming = SonarrNamingConfig()
                 msg = f"Sonarr unavailable: {exc}"
                 logger.warning("{}", msg)
-                warnings.append(msg)
+                sonarr_warnings.append(msg)
+            self._sonarr_warnings = sonarr_warnings
 
-        if self.radarr is not None:
+        if refresh_radarr and self.radarr is not None:
+            radarr_warnings: list[str] = []
             try:
                 self._context.radarr_naming = self.radarr.get_naming_config()
-                self._context.radarr_movies = self.radarr.get_all_movies()
+                movies = self.radarr.get_all_movies()
+                self._context.radarr_movies = movies
+                radarr_renames = {}
+                for m in movies:
+                    if not m.movie_file_rel_path:
+                        radarr_renames[m.id] = []
+                        continue
+                    try:
+                        radarr_renames[m.id] = self.radarr.get_rename_previews(m.id)
+                    except HandlerError as exc:
+                        logger.warning("Failed to fetch rename previews for Radarr movie #{}: {}", m.id, exc)
+                        radarr_warnings.append(str(exc))
+                self._context.radarr_renames = radarr_renames
             except HandlerError as exc:
                 self._context.radarr_naming = RadarrNamingConfig()
                 msg = f"Radarr unavailable: {exc}"
                 logger.warning("{}", msg)
-                warnings.append(msg)
+                radarr_warnings.append(msg)
+            self._radarr_warnings = radarr_warnings
 
-        self._context.warnings = warnings
+        self._context.warnings = [*self._sonarr_warnings, *self._radarr_warnings]
         elapsed = time.perf_counter() - started
-        if self.sonarr is not None or self.radarr is not None:
-            logger.info(
-                "Remote context refreshed in {:.2f}s (series={}, movies={}, warnings={})",
-                elapsed,
-                len(self._context.sonarr_series),
-                len(self._context.radarr_movies),
-                len(warnings),
-            )
+        logger.info(
+            "Remote context refreshed in {:.2f}s (series={}, movies={}, warnings={})",
+            elapsed,
+            len(self._context.sonarr_series),
+            len(self._context.radarr_movies),
+            len(self._context.warnings),
+        )
 
     def service_status(self) -> dict[str, object]:
         return {
@@ -162,7 +203,9 @@ class LibraryService:
     def rescan_all(self) -> list[LibraryScan]:
         started = time.perf_counter()
         logger.info("Rescanning all libraries ({})", len(self.config.libraries))
-        self._refresh_remote_context()
+        self._refresh_remote_context(
+            media_types={lib.media_type for lib in self.config.libraries}
+        )
         results: list[LibraryScan] = []
         for lib in self.config.libraries:
             lib_started = time.perf_counter()
@@ -187,7 +230,7 @@ class LibraryService:
         started = time.perf_counter()
         logger.info("Rescanning [{}] {} ({})", lib.media_type, lib.name, lib.path)
         if lib.media_type in {"sonarr", "radarr"}:
-            self._refresh_remote_context()
+            self._refresh_remote_context(media_types={lib.media_type})
         scan = self.registry.get(lib.media_type).scan(lib, self._context)
         self._scans[lib.id] = scan
         logger.info(

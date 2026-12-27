@@ -126,6 +126,31 @@ class JsonDecoder:
 
 @final
 @dataclass(frozen=True)
+class RenamePreview:
+    """Single pending rename returned by Sonarr/Radarr `/api/v3/rename`."""
+
+    existing_path: str
+    new_path: str
+
+    @classmethod
+    def from_object(cls, obj: dict[str, object]) -> Self:
+        return cls(
+            existing_path=JsonDecoder.get_str(obj, "existingPath", ""),
+            new_path=JsonDecoder.get_str(obj, "newPath", ""),
+        )
+
+    @classmethod
+    def list_from_json(cls, raw: str) -> list[Self]:
+        return [
+            cls.from_object(item)
+            for item in JsonDecoder.parse_object_list(raw)
+            if JsonDecoder.get_str(item, "existingPath", "")
+            and JsonDecoder.get_str(item, "newPath", "")
+        ]
+
+
+@final
+@dataclass(frozen=True)
 class SonarrNamingConfig:
     """Subset of Sonarr `/api/v3/config/naming` response."""
 
@@ -316,6 +341,7 @@ class RadarrMovie:
     path: str = ""
     overview: str = ""
     edition: str = ""
+    movie_file_rel_path: str = ""
 
     @classmethod
     def from_object(cls, obj: dict[str, object]) -> Self:
@@ -330,6 +356,7 @@ class RadarrMovie:
             path=JsonDecoder.get_str(obj, "path", ""),
             overview=JsonDecoder.get_str(obj, "overview", ""),
             edition=JsonDecoder.get_str(movie_file, "edition", ""),
+            movie_file_rel_path=JsonDecoder.get_str(movie_file, "relativePath", ""),
         )
 
     @classmethod
@@ -430,6 +457,22 @@ class SonarrClient:
         episodes = SonarrEpisode.list_from_json(raw)
         logger.debug("Sonarr episodes fetched for series #{}: {} episode(s)", series_id, len(episodes))
         return episodes
+
+    def get_episode_file_paths(self, series_id: int) -> set[str]:
+        raw = self._get_text("/api/v3/episodefile", params={"seriesId": series_id})
+        paths: set[str] = set()
+        for entry in JsonDecoder.parse_object_list(raw):
+            rel = JsonDecoder.get_str(entry, "relativePath", "").replace("\\", "/").lstrip("/")
+            if rel:
+                paths.add(rel)
+        logger.debug("Sonarr episode files fetched for series #{}: {} file(s)", series_id, len(paths))
+        return paths
+
+    def get_rename_previews(self, series_id: int) -> list[RenamePreview]:
+        raw = self._get_text("/api/v3/rename", params={"seriesId": series_id})
+        previews = RenamePreview.list_from_json(raw)
+        logger.debug("Sonarr rename previews fetched for series #{}: {} item(s)", series_id, len(previews))
+        return previews
 
     def update_series_path_and_rescan(
         self, series_id: int, new_folder_name: str
@@ -536,6 +579,12 @@ class RadarrClient:
         movies = RadarrMovie.list_from_json(raw)
         logger.info("Radarr movies fetched: {} item(s)", len(movies))
         return movies
+
+    def get_rename_previews(self, movie_id: int) -> list[RenamePreview]:
+        raw = self._get_text("/api/v3/rename", params={"movieId": movie_id})
+        previews = RenamePreview.list_from_json(raw)
+        logger.debug("Radarr rename previews fetched for movie #{}: {} item(s)", movie_id, len(previews))
+        return previews
 
     def update_movie_path_and_rescan(
         self, movie_id: int, new_folder_name: str
