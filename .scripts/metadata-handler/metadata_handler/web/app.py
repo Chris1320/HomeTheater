@@ -163,8 +163,14 @@ def create_app(service: LibraryService) -> Flask:
             lib_id = JsonDecoder.get_req_str(body, "library_id")
             item_id = JsonDecoder.get_opt_str(body, "item_id")
             unit_id = JsonDecoder.get_opt_str(body, "unit_id")
+            fix_kind = JsonDecoder.get_opt_str(body, "fix_kind")
+            season_name = JsonDecoder.get_opt_str(body, "season_name")
             plan = service.create_autofix_plan(
-                lib_id, item_id=item_id, unit_id=unit_id
+                lib_id,
+                item_id=item_id,
+                unit_id=unit_id,
+                fix_kind=fix_kind,
+                season_name=season_name,
             )
             return jsonify(plan.to_dict())
         except (HandlerError, PayloadError) as exc:
@@ -196,8 +202,49 @@ def create_app(service: LibraryService) -> Flask:
             body = _parse_body()
             plan_id = JsonDecoder.get_req_str(body, "plan_id")
             refresh = JsonDecoder.get_bool(body, "refresh_jellyfin", False)
-            result = service.apply_plan(plan_id, refresh_jellyfin=refresh)
+            raw_indices = body.get("action_indices")
+            action_indices: list[int] | None = None
+            if raw_indices is not None:
+                if not isinstance(raw_indices, list):
+                    return _err("action_indices must be a list of integers.", 400)
+                parsed: list[int] = []
+                for entry in raw_indices:  # pyright: ignore[reportUnknownVariableType]
+                    if isinstance(entry, bool) or not isinstance(entry, int):
+                        return _err("action_indices must contain only integers.", 400)
+                    parsed.append(entry)
+                action_indices = parsed
+            result = service.apply_plan(
+                plan_id,
+                refresh_jellyfin=refresh,
+                action_indices=action_indices,
+            )
             return jsonify(result.to_dict())
+        except (HandlerError, PayloadError) as exc:
+            return _err(str(exc), 400)
+
+    @app.get("/api/tags")
+    def api_tags_get() -> tuple[Response, int] | Response:  # pyright: ignore[reportUnusedFunction]
+        raw_path = request.args.get("path", "")
+        try:
+            meta = service.read_audio_tags(raw_path)
+            return jsonify(meta.to_dict())
+        except HandlerError as exc:
+            return _err(str(exc), 400)
+
+    @app.post("/api/tags/save")
+    def api_tags_save() -> tuple[Response, int] | Response:  # pyright: ignore[reportUnusedFunction]
+        try:
+            body = _parse_body()
+            raw_path = JsonDecoder.get_req_str(body, "path")
+            fields = JsonDecoder.get_object(body, "fields")
+            refresh = JsonDecoder.get_bool(body, "refresh_jellyfin", False)
+            lib_id = JsonDecoder.get_opt_str(body, "library_id")
+            refreshed = service.save_audio_tags(
+                raw_path, fields, refresh_jellyfin=refresh
+            )
+            if lib_id:
+                _ = service.rescan_library(lib_id)
+            return jsonify({"ok": True, "jellyfin_refreshed": refreshed})
         except (HandlerError, PayloadError) as exc:
             return _err(str(exc), 400)
 

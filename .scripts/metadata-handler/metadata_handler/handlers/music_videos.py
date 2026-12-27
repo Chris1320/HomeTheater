@@ -10,6 +10,7 @@ from metadata_handler.handlers.base import (
     LibraryHandler,
     ScanContext,
     build_bundle_rename_actions,
+    build_single_thumb_fix_action,
     check_episode_thumb_and_trickplay,
     check_orphan_sidecars,
     collect_bundle_sidecars,
@@ -243,10 +244,13 @@ class MusicVideosHandler(LibraryHandler):
         *,
         item_id: str | None = None,
         unit_id: str | None = None,
+        fix_kind: str | None = None,
+        season_name: str | None = None,
     ) -> tuple[list[PlanAction], list[str]]:
-        del context
+        del context, season_name
         actions: list[PlanAction] = []
         warnings: list[str] = []
+        nfo_only = fix_kind == "generate_mv_nfo"
 
         target_items = [
             it for it in scan.items if item_id is None or it.id == item_id
@@ -256,6 +260,9 @@ class MusicVideosHandler(LibraryHandler):
                 if unit_id is not None and unit.id != unit_id:
                     continue
                 if unit.video_path is None:
+                    continue
+                if fix_kind == "rename_thumb" and unit_id is not None:
+                    actions.extend(build_single_thumb_fix_action(unit))
                     continue
                 target_dir = (
                     scan.root.path / unit.expected_rel_dir
@@ -269,12 +276,15 @@ class MusicVideosHandler(LibraryHandler):
                         target_dir=target_dir,
                         target_stem=target_stem,
                         thumb_rename_to_dash_thumb=True,
+                        fix_kind="rename_mv_bundle",
                     )
                 )
                 if unit.nfo_path is None and unit.info_json_path is not None:
                     _, info_meta = load_ytdlp_info(unit.dir_path, unit.video_path.stem)
                     if info_meta is not None:
-                        nfo_dst = target_dir / f"{target_stem}.nfo"
+                        nfo_dir = unit.dir_path if nfo_only else target_dir
+                        nfo_stem = unit.video_path.stem if nfo_only else target_stem
+                        nfo_dst = nfo_dir / f"{nfo_stem}.nfo"
                         xml = NfoStore.from_ytdlp_music_video(
                             nfo_dst, info_meta, item.title
                         )
@@ -286,7 +296,10 @@ class MusicVideosHandler(LibraryHandler):
                                 description=f"Generate {nfo_dst.name} from info.json",
                                 xml_preview=NfoStore.diff_preview(nfo_dst, xml),
                                 nfo_content=xml,
+                                fix_kind="generate_mv_nfo",
                             )
                         )
 
+        if fix_kind is not None:
+            actions = [a for a in actions if a.fix_kind == fix_kind]
         return actions, warnings
