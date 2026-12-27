@@ -1,4 +1,5 @@
 .env
+Ingest/**/*
 Production/**/*
 
 __pycache__/
