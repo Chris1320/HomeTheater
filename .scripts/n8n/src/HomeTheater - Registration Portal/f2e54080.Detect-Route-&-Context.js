@@ -2,7 +2,11 @@
 
 function main() {
   const cfg = $('Configuration').first()?.json ?? {};
-  const publicBaseUrl = String(cfg.publicBaseUrl || '').replace(/\/+$/, '');
+  const secretsRaw = $('Secrets (Global Constants)').first()?.json ?? {};
+  const secrets =
+    secretsRaw.constants && typeof secretsRaw.constants === 'object'
+      ? secretsRaw.constants
+      : secretsRaw;
 
   let route = '';
   /** @type {Record<string, any>} */
@@ -44,6 +48,13 @@ function main() {
   }
 
   const webhookUrl = String(reqData.webhookUrl || '');
+  const inferredBaseUrl = webhookUrl
+    .replace(/\/webhook(?:-test)?\/.*$/, '')
+    .replace(/\/+$/, '');
+  const publicBaseUrl =
+    String(secrets.n8n_base_url || cfg.publicBaseUrl || '')
+      .trim()
+      .replace(/\/+$/, '') || inferredBaseUrl;
   const isTest = webhookUrl.includes('/webhook-test/');
   const portalBaseUrl = publicBaseUrl + (isTest ? '/webhook-test' : '/webhook');
   const redirectUri = portalBaseUrl + '/69454c0d-44af-4185-88b9-e9062f80d0bb';

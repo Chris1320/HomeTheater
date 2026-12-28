@@ -3,12 +3,12 @@
   "name": "HomeTheater - Error Notifier",
   "description": "Error handler for Thirio Home Theater workflows that posts formatted failure alerts to behind-the-scenes > #server-updates via Discord webhook.",
   "active": true,
-  "activeVersionId": "66fb9fe3-62ac-4fa9-b08a-8b964784aed0",
+  "activeVersionId": "db183663-0b02-4b8a-a9a1-14e262767250",
   "createdAt": "2026-12-25T19:29:12.336Z",
-  "updatedAt": "2026-12-26T07:04:36.338Z",
+  "updatedAt": "2026-12-28T11:16:07.502Z",
   "isArchived": false,
-  "versionId": "66fb9fe3-62ac-4fa9-b08a-8b964784aed0",
-  "versionCounter": 8,
+  "versionId": "db183663-0b02-4b8a-a9a1-14e262767250",
+  "versionCounter": 9,
   "sourceWorkflowId": null,
   "triggerCount": 0,
   "nodes": [
@@ -28,22 +28,10 @@
         "assignments": {
           "assignments": [
             {
-              "id": "discord-webhook-url",
-              "name": "discordWebhookUrl",
-              "type": "string",
-              "value": "https://discord.com/api/webhooks/1586093793088901140/36VNeRMVzOIkh9e52MSrXwxX8T3NIfiIerBnzhRATVUKFu1WcizPX08RcD2Sb7wfCge2"
-            },
-            {
               "id": "bot-username",
               "name": "botUsername",
               "type": "string",
               "value": "HomeTheater Error Notifier"
-            },
-            {
-              "id": "n8n-base-url",
-              "name": "n8nBaseUrl",
-              "type": "string",
-              "value": "https://automation.chrisfromnowhere.me"
             },
             {
               "id": "channel-label",
@@ -68,14 +56,14 @@
     },
     {
       "parameters": {
-        "jsCode": "const errData = $('On Workflow Error').first()?.json ?? {};\nconst cfg = $('Configuration').first()?.json ?? {};\n\nconst webhookUrl = String(cfg.discordWebhookUrl || '').trim();\nconst username = String(cfg.botUsername || 'HomeTheater Error Notifier').trim() || 'HomeTheater Error Notifier';\nconst baseUrl = String(cfg.n8nBaseUrl || 'https://automation.chrisfromnowhere.me').replace(/\\/+$/, '');\nconst channelLabel = String(cfg.channelLabel || '#server-updates').trim() || '#server-updates';\n\nconst workflowName = String(errData.workflow?.name || 'Unknown Workflow');\nconst workflowId = String(errData.workflow?.id || '');\nconst executionId = errData.execution?.id !== undefined && errData.execution?.id !== null\n  ? String(errData.execution.id)\n  : 'N/A';\nconst executionMode = String(errData.execution?.mode || 'production');\nconst failedNode = String(\n  errData.execution?.lastNodeExecuted ||\n  errData.execution?.error?.node?.name ||\n  'Unknown Node'\n);\n\nconst rawMessage = String(\n  errData.execution?.error?.message ||\n  errData.execution?.error?.description ||\n  'Unknown error occurred'\n);\nconst errorMessage = rawMessage.length > 950\n  ? rawMessage.slice(0, 947) + '...'\n  : rawMessage;\n\nconst rawStack = String(errData.execution?.error?.stack || '').trim();\nconst stackPreview = rawStack\n  ? (rawStack.length > 500 ? rawStack.slice(0, 497) + '...' : rawStack)\n  : '';\n\nconst workflowUrl = workflowId ? baseUrl + '/workflow/' + workflowId : baseUrl;\nconst executionUrl = errData.execution?.url\n  ? String(errData.execution.url)\n  : (workflowId && executionId !== 'N/A'\n      ? baseUrl + '/workflow/' + workflowId + '/executions/' + executionId\n      : workflowUrl);\n\nconst sanitizeCodeBlock = (text) => String(text).replace(/```/g, \"'''\");\n\nconst fields = [\n  {\n    name: 'Workflow',\n    value: workflowId ? '[' + workflowName + '](' + workflowUrl + ')' : workflowName,\n    inline: true\n  },\n  {\n    name: 'Failed Node',\n    value: '`' + failedNode + '`',\n    inline: true\n  },\n  {\n    name: 'Mode',\n    value: executionMode,\n    inline: true\n  },\n  {\n    name: 'Execution ID',\n    value: executionId !== 'N/A' ? '[#' + executionId + '](' + executionUrl + ')' : 'N/A',\n    inline: true\n  },\n  {\n    name: 'Error Message',\n    value: '```\\n' + sanitizeCodeBlock(errorMessage) + '\\n```',\n    inline: false\n  }\n];\n\nif (stackPreview) {\n  fields.push({\n    name: 'Stack Trace',\n    value: '```\\n' + sanitizeCodeBlock(stackPreview) + '\\n```',\n    inline: false\n  });\n}\n\nconst discordPayload = {\n  username,\n  embeds: [\n    {\n      title: 'Workflow Error: ' + workflowName,\n      url: executionUrl,\n      color: 15158332,\n      fields,\n      footer: {\n        text: 'HomeTheater Error Handler | ' + channelLabel\n      },\n      timestamp: new Date().toISOString()\n    }\n  ]\n};\n\nreturn [\n  {\n    json: {\n      webhookUrl,\n      hasWebhookUrl: /^https?:\\/\\/.+/.test(webhookUrl),\n      discordPayload\n    }\n  }\n];"
+        "jsCode": "function main() {\n  const errData = $('On Workflow Error').first()?.json ?? {};\n  const cfg = $('Configuration').first()?.json ?? {};\n  const secretsRaw = $('Secrets (Global Constants)').first()?.json ?? {};\n  const secrets =\n    secretsRaw.constants && typeof secretsRaw.constants === 'object'\n      ? secretsRaw.constants\n      : secretsRaw;\n\n  const webhookUrl = String(secrets.discord_error_webhook_url || '').trim();\n  const username =\n    String(cfg.botUsername || 'HomeTheater Error Notifier').trim() ||\n    'HomeTheater Error Notifier';\n  const baseUrl = String(secrets.n8n_base_url || cfg.n8nBaseUrl || '')\n    .trim()\n    .replace(/\\/+$/, '');\n  const channelLabel =\n    String(cfg.channelLabel || '#server-updates').trim() || '#server-updates';\n\n  const workflowName = String(errData.workflow?.name || 'Unknown Workflow');\n  const workflowId = String(errData.workflow?.id || '');\n  const executionId =\n    errData.execution?.id !== undefined && errData.execution?.id !== null\n      ? String(errData.execution.id)\n      : 'N/A';\n  const executionMode = String(errData.execution?.mode || 'production');\n  const failedNode = String(\n    errData.execution?.lastNodeExecuted ||\n      errData.execution?.error?.node?.name ||\n      'Unknown Node'\n  );\n\n  const rawMessage = String(\n    errData.execution?.error?.message ||\n      errData.execution?.error?.description ||\n      'Unknown error occurred'\n  );\n  const errorMessage =\n    rawMessage.length > 950 ? rawMessage.slice(0, 947) + '...' : rawMessage;\n\n  const rawStack = String(errData.execution?.error?.stack || '').trim();\n  const stackPreview = rawStack\n    ? rawStack.length > 500\n      ? rawStack.slice(0, 497) + '...'\n      : rawStack\n    : '';\n\n  const workflowUrl = baseUrl && workflowId ? baseUrl + '/workflow/' + workflowId : '';\n  const executionUrl = errData.execution?.url\n    ? String(errData.execution.url)\n    : baseUrl && workflowId && executionId !== 'N/A'\n      ? baseUrl + '/workflow/' + workflowId + '/executions/' + executionId\n      : workflowUrl;\n\n  /** @param {any} text */\n  const sanitizeCodeBlock = (text) => String(text).replace(/```/g, \"'''\");\n\n  /** @type {Array<{ name: string, value: string, inline: boolean }>} */\n  const fields = [\n    {\n      name: 'Workflow',\n      value: workflowUrl ? '[' + workflowName + '](' + workflowUrl + ')' : workflowName,\n      inline: true,\n    },\n    {\n      name: 'Failed Node',\n      value: '`' + failedNode + '`',\n      inline: true,\n    },\n    {\n      name: 'Mode',\n      value: executionMode,\n      inline: true,\n    },\n    {\n      name: 'Execution ID',\n      value:\n        executionId !== 'N/A'\n          ? executionUrl\n            ? '[#' + executionId + '](' + executionUrl + ')'\n            : '#' + executionId\n          : 'N/A',\n      inline: true,\n    },\n    {\n      name: 'Error Message',\n      value: '```\\n' + sanitizeCodeBlock(errorMessage) + '\\n```',\n      inline: false,\n    },\n  ];\n\n  if (stackPreview) {\n    fields.push({\n      name: 'Stack Trace',\n      value: '```\\n' + sanitizeCodeBlock(stackPreview) + '\\n```',\n      inline: false,\n    });\n  }\n\n  /** @type {Record<string, any>} */\n  const embed = {\n    title: 'Workflow Error: ' + workflowName,\n    color: 15158332,\n    fields,\n    footer: {\n      text: 'HomeTheater Error Handler | ' + channelLabel,\n    },\n    timestamp: new Date().toISOString(),\n  };\n  if (executionUrl) {\n    embed.url = executionUrl;\n  }\n\n  const discordPayload = {\n    username,\n    embeds: [embed],\n  };\n\n  return [\n    {\n      json: {\n        webhookUrl,\n        hasWebhookUrl: /^https?:\\/\\/.+/.test(webhookUrl),\n        discordPayload,\n      },\n    },\n  ];\n}\n\n// @ts-ignore Top-level return in n8n execution scope\nreturn main();"
       },
       "id": "89afb613-278e-4510-8b4f-a2e2695b7b03",
       "name": "Build Discord Error Payload",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        752,
+        880,
         288
       ]
     },
@@ -109,7 +97,7 @@
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.4,
       "position": [
-        976,
+        1120,
         288
       ]
     },
@@ -130,13 +118,13 @@
       "maxTries": 3,
       "waitBetweenTries": 2000,
       "position": [
-        1200,
+        1360,
         288
       ]
     },
     {
       "parameters": {
-        "content": "## HomeTheater Error Notifier\n\nPosts formatted workflow failure alerts to `behind-the-scenes > #server-updates`.\n\n- **Configuration**: `discordWebhookUrl`, `botUsername`, `n8nBaseUrl`, `channelLabel`\n- Wired from `HomeTheater - Registration Portal` and `HomeTheater - Mod Approval Dashboard` via Workflow Settings (`errorWorkflow`).\n- Publish this workflow and both HomeTheater workflows after edits.",
+        "content": "## HomeTheater Error Notifier\n\nPosts formatted workflow failure alerts to `behind-the-scenes > #server-updates`.\n\n- **Secrets (Global Constants)**: reads `discord_error_webhook_url` and `n8n_base_url` from `[Personal] HomeTheater Secrets`.\n- **Configuration**: `botUsername`, `channelLabel`.\n- Wired from the HomeTheater workflows via Workflow Settings (`errorWorkflow`).\n- No-ops cleanly if `discord_error_webhook_url` is unset.",
         "height": 224,
         "width": 880,
         "color": 4
@@ -149,6 +137,24 @@
         448,
         -96
       ]
+    },
+    {
+      "id": "ba6ba7bd-848a-4c92-a901-c80fb64d9576",
+      "name": "Secrets (Global Constants)",
+      "type": "n8n-nodes-globals.globalConstants",
+      "typeVersion": 1,
+      "position": [
+        640,
+        288
+      ],
+      "parameters": {},
+      "credentials": {
+        "globalConstantsApi": {
+          "id": "QOV70o33lYjgvjiO",
+          "name": "[Personal] HomeTheater Secrets"
+        }
+      },
+      "executeOnce": true
     }
   ],
   "connections": {
@@ -157,17 +163,6 @@
         [
           {
             "node": "Configuration",
-            "type": "main",
-            "index": 0
-          }
-        ]
-      ]
-    },
-    "Configuration": {
-      "main": [
-        [
-          {
-            "node": "Build Discord Error Payload",
             "type": "main",
             "index": 0
           }
@@ -195,6 +190,28 @@
           }
         ]
       ]
+    },
+    "Configuration": {
+      "main": [
+        [
+          {
+            "node": "Secrets (Global Constants)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Secrets (Global Constants)": {
+      "main": [
+        [
+          {
+            "node": "Build Discord Error Payload",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
     }
   },
   "nodeGroups": [
@@ -203,6 +220,7 @@
       "name": "Format & Send Error Alert",
       "nodeIds": [
         "e35e174a-e58d-43aa-a20d-bf8184d99418",
+        "ba6ba7bd-848a-4c92-a901-c80fb64d9576",
         "89afb613-278e-4510-8b4f-a2e2695b7b03",
         "f9eaabe2-4afc-4296-82a6-5c44bab3b31f",
         "489df59f-22a1-4ca8-b370-7ed092ad0ab7"
@@ -257,7 +275,7 @@
     }
   ],
   "activeVersion": {
-    "versionId": "66fb9fe3-62ac-4fa9-b08a-8b964784aed0",
+    "versionId": "db183663-0b02-4b8a-a9a1-14e262767250",
     "workflowId": "lsnj13ecrmOi5Mgx",
     "nodes": [
       {
@@ -276,22 +294,10 @@
           "assignments": {
             "assignments": [
               {
-                "id": "discord-webhook-url",
-                "name": "discordWebhookUrl",
-                "type": "string",
-                "value": "https://discord.com/api/webhooks/1586093793088901140/36VNeRMVzOIkh9e52MSrXwxX8T3NIfiIerBnzhRATVUKFu1WcizPX08RcD2Sb7wfCge2"
-              },
-              {
                 "id": "bot-username",
                 "name": "botUsername",
                 "type": "string",
                 "value": "HomeTheater Error Notifier"
-              },
-              {
-                "id": "n8n-base-url",
-                "name": "n8nBaseUrl",
-                "type": "string",
-                "value": "https://automation.chrisfromnowhere.me"
               },
               {
                 "id": "channel-label",
@@ -316,14 +322,14 @@
       },
       {
         "parameters": {
-          "jsCode": "const errData = $('On Workflow Error').first()?.json ?? {};\nconst cfg = $('Configuration').first()?.json ?? {};\n\nconst webhookUrl = String(cfg.discordWebhookUrl || '').trim();\nconst username = String(cfg.botUsername || 'HomeTheater Error Notifier').trim() || 'HomeTheater Error Notifier';\nconst baseUrl = String(cfg.n8nBaseUrl || 'https://automation.chrisfromnowhere.me').replace(/\\/+$/, '');\nconst channelLabel = String(cfg.channelLabel || '#server-updates').trim() || '#server-updates';\n\nconst workflowName = String(errData.workflow?.name || 'Unknown Workflow');\nconst workflowId = String(errData.workflow?.id || '');\nconst executionId = errData.execution?.id !== undefined && errData.execution?.id !== null\n  ? String(errData.execution.id)\n  : 'N/A';\nconst executionMode = String(errData.execution?.mode || 'production');\nconst failedNode = String(\n  errData.execution?.lastNodeExecuted ||\n  errData.execution?.error?.node?.name ||\n  'Unknown Node'\n);\n\nconst rawMessage = String(\n  errData.execution?.error?.message ||\n  errData.execution?.error?.description ||\n  'Unknown error occurred'\n);\nconst errorMessage = rawMessage.length > 950\n  ? rawMessage.slice(0, 947) + '...'\n  : rawMessage;\n\nconst rawStack = String(errData.execution?.error?.stack || '').trim();\nconst stackPreview = rawStack\n  ? (rawStack.length > 500 ? rawStack.slice(0, 497) + '...' : rawStack)\n  : '';\n\nconst workflowUrl = workflowId ? baseUrl + '/workflow/' + workflowId : baseUrl;\nconst executionUrl = errData.execution?.url\n  ? String(errData.execution.url)\n  : (workflowId && executionId !== 'N/A'\n      ? baseUrl + '/workflow/' + workflowId + '/executions/' + executionId\n      : workflowUrl);\n\nconst sanitizeCodeBlock = (text) => String(text).replace(/```/g, \"'''\");\n\nconst fields = [\n  {\n    name: 'Workflow',\n    value: workflowId ? '[' + workflowName + '](' + workflowUrl + ')' : workflowName,\n    inline: true\n  },\n  {\n    name: 'Failed Node',\n    value: '`' + failedNode + '`',\n    inline: true\n  },\n  {\n    name: 'Mode',\n    value: executionMode,\n    inline: true\n  },\n  {\n    name: 'Execution ID',\n    value: executionId !== 'N/A' ? '[#' + executionId + '](' + executionUrl + ')' : 'N/A',\n    inline: true\n  },\n  {\n    name: 'Error Message',\n    value: '```\\n' + sanitizeCodeBlock(errorMessage) + '\\n```',\n    inline: false\n  }\n];\n\nif (stackPreview) {\n  fields.push({\n    name: 'Stack Trace',\n    value: '```\\n' + sanitizeCodeBlock(stackPreview) + '\\n```',\n    inline: false\n  });\n}\n\nconst discordPayload = {\n  username,\n  embeds: [\n    {\n      title: 'Workflow Error: ' + workflowName,\n      url: executionUrl,\n      color: 15158332,\n      fields,\n      footer: {\n        text: 'HomeTheater Error Handler | ' + channelLabel\n      },\n      timestamp: new Date().toISOString()\n    }\n  ]\n};\n\nreturn [\n  {\n    json: {\n      webhookUrl,\n      hasWebhookUrl: /^https?:\\/\\/.+/.test(webhookUrl),\n      discordPayload\n    }\n  }\n];"
+          "jsCode": "function main() {\n  const errData = $('On Workflow Error').first()?.json ?? {};\n  const cfg = $('Configuration').first()?.json ?? {};\n  const secretsRaw = $('Secrets (Global Constants)').first()?.json ?? {};\n  const secrets =\n    secretsRaw.constants && typeof secretsRaw.constants === 'object'\n      ? secretsRaw.constants\n      : secretsRaw;\n\n  const webhookUrl = String(secrets.discord_error_webhook_url || '').trim();\n  const username =\n    String(cfg.botUsername || 'HomeTheater Error Notifier').trim() ||\n    'HomeTheater Error Notifier';\n  const baseUrl = String(secrets.n8n_base_url || cfg.n8nBaseUrl || '')\n    .trim()\n    .replace(/\\/+$/, '');\n  const channelLabel =\n    String(cfg.channelLabel || '#server-updates').trim() || '#server-updates';\n\n  const workflowName = String(errData.workflow?.name || 'Unknown Workflow');\n  const workflowId = String(errData.workflow?.id || '');\n  const executionId =\n    errData.execution?.id !== undefined && errData.execution?.id !== null\n      ? String(errData.execution.id)\n      : 'N/A';\n  const executionMode = String(errData.execution?.mode || 'production');\n  const failedNode = String(\n    errData.execution?.lastNodeExecuted ||\n      errData.execution?.error?.node?.name ||\n      'Unknown Node'\n  );\n\n  const rawMessage = String(\n    errData.execution?.error?.message ||\n      errData.execution?.error?.description ||\n      'Unknown error occurred'\n  );\n  const errorMessage =\n    rawMessage.length > 950 ? rawMessage.slice(0, 947) + '...' : rawMessage;\n\n  const rawStack = String(errData.execution?.error?.stack || '').trim();\n  const stackPreview = rawStack\n    ? rawStack.length > 500\n      ? rawStack.slice(0, 497) + '...'\n      : rawStack\n    : '';\n\n  const workflowUrl = baseUrl && workflowId ? baseUrl + '/workflow/' + workflowId : '';\n  const executionUrl = errData.execution?.url\n    ? String(errData.execution.url)\n    : baseUrl && workflowId && executionId !== 'N/A'\n      ? baseUrl + '/workflow/' + workflowId + '/executions/' + executionId\n      : workflowUrl;\n\n  /** @param {any} text */\n  const sanitizeCodeBlock = (text) => String(text).replace(/```/g, \"'''\");\n\n  /** @type {Array<{ name: string, value: string, inline: boolean }>} */\n  const fields = [\n    {\n      name: 'Workflow',\n      value: workflowUrl ? '[' + workflowName + '](' + workflowUrl + ')' : workflowName,\n      inline: true,\n    },\n    {\n      name: 'Failed Node',\n      value: '`' + failedNode + '`',\n      inline: true,\n    },\n    {\n      name: 'Mode',\n      value: executionMode,\n      inline: true,\n    },\n    {\n      name: 'Execution ID',\n      value:\n        executionId !== 'N/A'\n          ? executionUrl\n            ? '[#' + executionId + '](' + executionUrl + ')'\n            : '#' + executionId\n          : 'N/A',\n      inline: true,\n    },\n    {\n      name: 'Error Message',\n      value: '```\\n' + sanitizeCodeBlock(errorMessage) + '\\n```',\n      inline: false,\n    },\n  ];\n\n  if (stackPreview) {\n    fields.push({\n      name: 'Stack Trace',\n      value: '```\\n' + sanitizeCodeBlock(stackPreview) + '\\n```',\n      inline: false,\n    });\n  }\n\n  /** @type {Record<string, any>} */\n  const embed = {\n    title: 'Workflow Error: ' + workflowName,\n    color: 15158332,\n    fields,\n    footer: {\n      text: 'HomeTheater Error Handler | ' + channelLabel,\n    },\n    timestamp: new Date().toISOString(),\n  };\n  if (executionUrl) {\n    embed.url = executionUrl;\n  }\n\n  const discordPayload = {\n    username,\n    embeds: [embed],\n  };\n\n  return [\n    {\n      json: {\n        webhookUrl,\n        hasWebhookUrl: /^https?:\\/\\/.+/.test(webhookUrl),\n        discordPayload,\n      },\n    },\n  ];\n}\n\n// @ts-ignore Top-level return in n8n execution scope\nreturn main();"
         },
         "id": "89afb613-278e-4510-8b4f-a2e2695b7b03",
         "name": "Build Discord Error Payload",
         "type": "n8n-nodes-base.code",
         "typeVersion": 2,
         "position": [
-          752,
+          880,
           288
         ]
       },
@@ -357,7 +363,7 @@
         "type": "n8n-nodes-base.if",
         "typeVersion": 2.4,
         "position": [
-          976,
+          1120,
           288
         ]
       },
@@ -378,13 +384,13 @@
         "maxTries": 3,
         "waitBetweenTries": 2000,
         "position": [
-          1200,
+          1360,
           288
         ]
       },
       {
         "parameters": {
-          "content": "## HomeTheater Error Notifier\n\nPosts formatted workflow failure alerts to `behind-the-scenes > #server-updates`.\n\n- **Configuration**: `discordWebhookUrl`, `botUsername`, `n8nBaseUrl`, `channelLabel`\n- Wired from `HomeTheater - Registration Portal` and `HomeTheater - Mod Approval Dashboard` via Workflow Settings (`errorWorkflow`).\n- Publish this workflow and both HomeTheater workflows after edits.",
+          "content": "## HomeTheater Error Notifier\n\nPosts formatted workflow failure alerts to `behind-the-scenes > #server-updates`.\n\n- **Secrets (Global Constants)**: reads `discord_error_webhook_url` and `n8n_base_url` from `[Personal] HomeTheater Secrets`.\n- **Configuration**: `botUsername`, `channelLabel`.\n- Wired from the HomeTheater workflows via Workflow Settings (`errorWorkflow`).\n- No-ops cleanly if `discord_error_webhook_url` is unset.",
           "height": 224,
           "width": 880,
           "color": 4
@@ -397,6 +403,24 @@
           448,
           -96
         ]
+      },
+      {
+        "id": "ba6ba7bd-848a-4c92-a901-c80fb64d9576",
+        "name": "Secrets (Global Constants)",
+        "type": "n8n-nodes-globals.globalConstants",
+        "typeVersion": 1,
+        "position": [
+          640,
+          288
+        ],
+        "parameters": {},
+        "credentials": {
+          "globalConstantsApi": {
+            "id": "QOV70o33lYjgvjiO",
+            "name": "[Personal] HomeTheater Secrets"
+          }
+        },
+        "executeOnce": true
       }
     ],
     "connections": {
@@ -405,17 +429,6 @@
           [
             {
               "node": "Configuration",
-              "type": "main",
-              "index": 0
-            }
-          ]
-        ]
-      },
-      "Configuration": {
-        "main": [
-          [
-            {
-              "node": "Build Discord Error Payload",
               "type": "main",
               "index": 0
             }
@@ -443,6 +456,28 @@
             }
           ]
         ]
+      },
+      "Configuration": {
+        "main": [
+          [
+            {
+              "node": "Secrets (Global Constants)",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Secrets (Global Constants)": {
+        "main": [
+          [
+            {
+              "node": "Build Discord Error Payload",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
       }
     },
     "nodeGroups": [
@@ -451,6 +486,7 @@
         "name": "Format & Send Error Alert",
         "nodeIds": [
           "e35e174a-e58d-43aa-a20d-bf8184d99418",
+          "ba6ba7bd-848a-4c92-a901-c80fb64d9576",
           "89afb613-278e-4510-8b4f-a2e2695b7b03",
           "f9eaabe2-4afc-4296-82a6-5c44bab3b31f",
           "489df59f-22a1-4ca8-b370-7ed092ad0ab7"
@@ -458,84 +494,20 @@
         "description": "Loads webhook config, formats the failure embed, and posts it to #server-updates."
       }
     ],
-    "authors": "Chris Tayao",
-    "name": "Version 66fb9fe3",
-    "description": "",
+    "authors": "Chris Tayao (via MCP)",
+    "name": "Move webhook URL to Secrets",
+    "description": "Publish scrubbed Error Notifier reading discord_error_webhook_url and n8n_base_url from [Personal] HomeTheater Secrets.",
     "autosaved": false,
-    "createdAt": "2026-12-26T05:08:08.059Z",
-    "updatedAt": "2026-12-26T05:08:16.535Z",
+    "createdAt": "2026-12-28T11:16:07.505Z",
+    "updatedAt": "2026-12-28T11:16:16.602Z",
     "workflowPublishHistory": [
       {
-        "id": 621,
+        "id": 663,
         "workflowId": "lsnj13ecrmOi5Mgx",
-        "versionId": "66fb9fe3-62ac-4fa9-b08a-8b964784aed0",
+        "versionId": "db183663-0b02-4b8a-a9a1-14e262767250",
         "event": "activated",
         "userId": "31577cf9-c53d-4d9d-a3be-a40f8759e408",
-        "createdAt": "2026-12-26T05:08:16.497Z"
-      },
-      {
-        "id": 626,
-        "workflowId": "lsnj13ecrmOi5Mgx",
-        "versionId": "66fb9fe3-62ac-4fa9-b08a-8b964784aed0",
-        "event": "deactivated",
-        "userId": "31577cf9-c53d-4d9d-a3be-a40f8759e408",
-        "createdAt": "2026-12-26T06:27:44.319Z"
-      },
-      {
-        "id": 627,
-        "workflowId": "lsnj13ecrmOi5Mgx",
-        "versionId": "66fb9fe3-62ac-4fa9-b08a-8b964784aed0",
-        "event": "activated",
-        "userId": "31577cf9-c53d-4d9d-a3be-a40f8759e408",
-        "createdAt": "2026-12-26T06:27:44.319Z"
-      },
-      {
-        "id": 634,
-        "workflowId": "lsnj13ecrmOi5Mgx",
-        "versionId": "66fb9fe3-62ac-4fa9-b08a-8b964784aed0",
-        "event": "deactivated",
-        "userId": "31577cf9-c53d-4d9d-a3be-a40f8759e408",
-        "createdAt": "2026-12-26T06:29:08.018Z"
-      },
-      {
-        "id": 635,
-        "workflowId": "lsnj13ecrmOi5Mgx",
-        "versionId": "66fb9fe3-62ac-4fa9-b08a-8b964784aed0",
-        "event": "activated",
-        "userId": "31577cf9-c53d-4d9d-a3be-a40f8759e408",
-        "createdAt": "2026-12-26T06:29:08.018Z"
-      },
-      {
-        "id": 644,
-        "workflowId": "lsnj13ecrmOi5Mgx",
-        "versionId": "66fb9fe3-62ac-4fa9-b08a-8b964784aed0",
-        "event": "deactivated",
-        "userId": "31577cf9-c53d-4d9d-a3be-a40f8759e408",
-        "createdAt": "2026-12-26T06:55:41.313Z"
-      },
-      {
-        "id": 645,
-        "workflowId": "lsnj13ecrmOi5Mgx",
-        "versionId": "66fb9fe3-62ac-4fa9-b08a-8b964784aed0",
-        "event": "activated",
-        "userId": "31577cf9-c53d-4d9d-a3be-a40f8759e408",
-        "createdAt": "2026-12-26T06:55:41.313Z"
-      },
-      {
-        "id": 654,
-        "workflowId": "lsnj13ecrmOi5Mgx",
-        "versionId": "66fb9fe3-62ac-4fa9-b08a-8b964784aed0",
-        "event": "deactivated",
-        "userId": "31577cf9-c53d-4d9d-a3be-a40f8759e408",
-        "createdAt": "2026-12-26T07:03:08.575Z"
-      },
-      {
-        "id": 655,
-        "workflowId": "lsnj13ecrmOi5Mgx",
-        "versionId": "66fb9fe3-62ac-4fa9-b08a-8b964784aed0",
-        "event": "activated",
-        "userId": "31577cf9-c53d-4d9d-a3be-a40f8759e408",
-        "createdAt": "2026-12-26T07:03:08.575Z"
+        "createdAt": "2026-12-28T11:16:16.468Z"
       }
     ]
   },
