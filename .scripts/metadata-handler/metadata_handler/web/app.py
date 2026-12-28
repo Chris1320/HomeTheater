@@ -2,13 +2,30 @@
 
 from __future__ import annotations
 
+import json
+import queue
+import threading
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
-from flask import Flask, Response, jsonify, render_template, request, send_file
+from flask import (
+    Flask,
+    Response,
+    jsonify,
+    render_template,
+    request,
+    send_file,
+    stream_with_context,
+)
 from loguru import logger
 
 from metadata_handler.clients import JsonDecoder
-from metadata_handler.models import HandlerError, PayloadError
+from metadata_handler.models import (
+    HandlerError,
+    PayloadError,
+    ProgressCallback,
+    ProgressEvent,
+)
 from metadata_handler.service import LibraryService
 
 ALLOWED_ARTWORK_EXTS = frozenset({".jpg", ".jpeg", ".png", ".webp", ".svg"})
@@ -24,6 +41,54 @@ def _parse_body() -> dict[str, object]:
 def _err(message: str, status: int = 400) -> tuple[Response, int]:
     logger.warning("HTTP {} -> {}", status, message)
     return jsonify({"error": message}), status
+
+
+def _sse_response(
+    worker: Callable[[ProgressCallback], dict[str, object]],
+) -> Response:
+    q: queue.Queue[tuple[str, dict[str, object]]] = queue.Queue()
+
+    def on_progress(event: ProgressEvent) -> None:
+        q.put(("progress", event.to_dict()))
+
+    def runner() -> None:
+        try:
+            payload = worker(on_progress)
+            q.put(("done", payload))
+        except (HandlerError, PayloadError) as exc:
+            logger.warning("Stream error: {}", exc)
+            q.put(("error", {"error": str(exc)}))
+        except Exception as exc:  # noqa: BLE001
+            logger.error("Unexpected stream error: {}", exc)
+            q.put(("error", {"error": str(exc)}))
+
+    thread = threading.Thread(target=runner, daemon=True)
+    thread.start()
+
+    def generate() -> Iterator[str]:
+        try:
+            while True:
+                try:
+                    event_name, data = q.get(timeout=0.5)
+                except queue.Empty:
+                    yield ": keepalive\n\n"
+                    continue
+                yield f"event: {event_name}\ndata: {json.dumps(data)}\n\n"
+                if event_name in {"done", "error"}:
+                    break
+        except GeneratorExit:
+            pass
+        finally:
+            thread.join(timeout=2.0)
+
+    return Response(
+        stream_with_context(generate()),
+        mimetype="text/event-stream",
+        headers={
+            "Cache-Control": "no-store",
+            "X-Accel-Buffering": "no",
+        },
+    )
 
 
 def create_app(service: LibraryService) -> Flask:
@@ -47,6 +112,14 @@ def create_app(service: LibraryService) -> Flask:
     @app.get("/api/state")
     def api_state() -> tuple[Response, int] | Response:  # pyright: ignore[reportUnusedFunction]
         try:
+            if request.args.get("lazy") == "1":
+                return jsonify(
+                    {
+                        "services": service.service_status(),
+                        "libraries": service.get_cached_summaries(),
+                        "needs_scan": not service.has_all_scans(),
+                    }
+                )
             return jsonify(
                 {
                     "services": service.service_status(),
@@ -55,6 +128,37 @@ def create_app(service: LibraryService) -> Flask:
             )
         except HandlerError as exc:
             return _err(str(exc), 500)
+
+    @app.post("/api/rescan/stream")
+    def api_rescan_stream() -> tuple[Response, int] | Response:  # pyright: ignore[reportUnusedFunction]
+        try:
+            body = _parse_body()
+            lib_id = JsonDecoder.get_opt_str(body, "library_id")
+            only_unscanned = JsonDecoder.get_bool(body, "only_unscanned", False)
+        except (HandlerError, PayloadError) as exc:
+            return _err(str(exc), 400)
+
+        def run(on_progress: ProgressCallback) -> dict[str, object]:
+            if lib_id:
+                scan = service.rescan_library(lib_id, on_progress=on_progress)
+                return {
+                    "services": service.service_status(),
+                    "libraries": service.get_all_summaries(),
+                    "library": scan.to_detail_dict(),
+                    "rescanned": scan.to_summary_dict(),
+                }
+            if only_unscanned and service.has_all_scans():
+                return {
+                    "services": service.service_status(),
+                    "libraries": service.get_all_summaries(),
+                }
+            _ = service.rescan_all(on_progress=on_progress)
+            return {
+                "services": service.service_status(),
+                "libraries": service.get_all_summaries(),
+            }
+
+        return _sse_response(run)
 
     @app.post("/api/rescan")
     def api_rescan() -> tuple[Response, int] | Response:  # pyright: ignore[reportUnusedFunction]
@@ -242,6 +346,42 @@ def create_app(service: LibraryService) -> Flask:
             return jsonify(payload)
         except (HandlerError, PayloadError) as exc:
             return _err(str(exc), 400)
+
+    @app.post("/api/plan/apply/stream")
+    def api_plan_apply_stream() -> tuple[Response, int] | Response:  # pyright: ignore[reportUnusedFunction]
+        try:
+            body = _parse_body()
+            plan_id = JsonDecoder.get_req_str(body, "plan_id")
+            refresh = JsonDecoder.get_bool(body, "refresh_jellyfin", False)
+            raw_indices = body.get("action_indices")
+            action_indices: list[int] | None = None
+            if raw_indices is not None:
+                if not isinstance(raw_indices, list):
+                    return _err("action_indices must be a list of integers.", 400)
+                parsed: list[int] = []
+                for entry in raw_indices:  # pyright: ignore[reportUnknownVariableType]
+                    if isinstance(entry, bool) or not isinstance(entry, int):
+                        return _err("action_indices must contain only integers.", 400)
+                    parsed.append(entry)
+                action_indices = parsed
+        except (HandlerError, PayloadError) as exc:
+            return _err(str(exc), 400)
+
+        def run(on_progress: ProgressCallback) -> dict[str, object]:
+            result = service.apply_plan(
+                plan_id,
+                refresh_jellyfin=refresh,
+                action_indices=action_indices,
+                on_progress=on_progress,
+            )
+            payload = result.to_dict()
+            payload["services"] = service.service_status()
+            payload["libraries"] = service.get_all_summaries()
+            if result.library_id:
+                payload["library"] = service.get_scan(result.library_id).to_detail_dict()
+            return payload
+
+        return _sse_response(run)
 
     @app.get("/api/tags")
     def api_tags_get() -> tuple[Response, int] | Response:  # pyright: ignore[reportUnusedFunction]

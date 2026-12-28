@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal, final
@@ -473,3 +474,27 @@ class ExecutionResult:
             "arr_synced": list(self.arr_synced),
             "library_id": self.library_id,
         }
+
+
+@final
+@dataclass(frozen=True)
+class ProgressEvent:
+    """Real-time progress update emitted during scans and plan execution."""
+
+    phase: str
+    message: str
+    current: int = 0
+    total: int = 0
+    library_name: str = ""
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "phase": self.phase,
+            "message": self.message,
+            "current": self.current,
+            "total": self.total,
+            "library_name": self.library_name,
+        }
+
+
+ProgressCallback = Callable[[ProgressEvent], None]

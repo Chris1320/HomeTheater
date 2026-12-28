@@ -37,6 +37,8 @@ from metadata_handler.models import (
     LibraryScan,
     MediaUnit,
     PlanAction,
+    ProgressCallback,
+    ProgressEvent,
     SeasonGroup,
 )
 from metadata_handler.naming import NamingFormatter, TitleSanitizer
@@ -114,7 +116,12 @@ class SonarrHandler(LibraryHandler):
             return "anime"
         return "standard"
 
-    def scan(self, root: LibraryRoot, context: ScanContext) -> LibraryScan:
+    def scan(
+        self,
+        root: LibraryRoot,
+        context: ScanContext,
+        on_progress: ProgressCallback | None = None,
+    ) -> LibraryScan:
         items: list[CollectionItem] = []
         if not root.path.is_dir():
             return LibraryScan(
@@ -123,10 +130,42 @@ class SonarrHandler(LibraryHandler):
                 scanned_at=datetime.now(UTC).isoformat(),
             )
 
-        for show_dir in sorted(p for p in root.path.iterdir() if p.is_dir()):
+        dirs = sorted(p for p in root.path.iterdir() if p.is_dir())
+        total = len(dirs)
+        if on_progress is not None:
+            on_progress(
+                ProgressEvent(
+                    phase="scan",
+                    message=f"Scanning {root.name}...",
+                    current=0,
+                    total=total,
+                    library_name=root.name,
+                )
+            )
+        for idx, show_dir in enumerate(dirs, start=1):
             logger.debug("Scanning Sonarr show folder: {}", show_dir.name)
+            if on_progress is not None:
+                on_progress(
+                    ProgressEvent(
+                        phase="scan",
+                        message=f"Scanning {root.name}: {show_dir.name}",
+                        current=idx - 1,
+                        total=total,
+                        library_name=root.name,
+                    )
+                )
             item = self._scan_show(root, show_dir, context)
             items.append(item)
+            if on_progress is not None:
+                on_progress(
+                    ProgressEvent(
+                        phase="scan",
+                        message=f"Scanned {root.name}: {show_dir.name}",
+                        current=idx,
+                        total=total,
+                        library_name=root.name,
+                    )
+                )
 
         result = LibraryScan(
             root=root,

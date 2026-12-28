@@ -26,6 +26,7 @@ from metadata_handler.models import (
     MediaUnit,
     NfoMetadata,
     PlanAction,
+    ProgressCallback,
     SidecarFile,
     SidecarKind,
 )
@@ -491,7 +492,12 @@ class LibraryHandler(ABC):
     media_type: MediaType
 
     @abstractmethod
-    def scan(self, root: LibraryRoot, context: ScanContext) -> LibraryScan:
+    def scan(
+        self,
+        root: LibraryRoot,
+        context: ScanContext,
+        on_progress: ProgressCallback | None = None,
+    ) -> LibraryScan:
         """Audit all collections in `root`."""
 
     @abstractmethod

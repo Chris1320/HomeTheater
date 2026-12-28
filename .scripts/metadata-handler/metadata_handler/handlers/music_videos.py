@@ -30,6 +30,8 @@ from metadata_handler.models import (
     LibraryScan,
     MediaUnit,
     PlanAction,
+    ProgressCallback,
+    ProgressEvent,
 )
 from metadata_handler.naming import NamingFormatter
 from metadata_handler.nfo import NfoStore
@@ -41,7 +43,12 @@ class MusicVideosHandler(LibraryHandler):
 
     media_type = "music-videos"
 
-    def scan(self, root: LibraryRoot, context: ScanContext) -> LibraryScan:
+    def scan(
+        self,
+        root: LibraryRoot,
+        context: ScanContext,
+        on_progress: ProgressCallback | None = None,
+    ) -> LibraryScan:
         items: list[CollectionItem] = []
         if not root.path.is_dir():
             return LibraryScan(
@@ -50,9 +57,41 @@ class MusicVideosHandler(LibraryHandler):
                 scanned_at=datetime.now(UTC).isoformat(),
             )
 
-        for artist_dir in sorted(p for p in root.path.iterdir() if p.is_dir()):
+        dirs = sorted(p for p in root.path.iterdir() if p.is_dir())
+        total = len(dirs)
+        if on_progress is not None:
+            on_progress(
+                ProgressEvent(
+                    phase="scan",
+                    message=f"Scanning {root.name}...",
+                    current=0,
+                    total=total,
+                    library_name=root.name,
+                )
+            )
+        for idx, artist_dir in enumerate(dirs, start=1):
             logger.debug("Scanning Music Videos artist folder: {}", artist_dir.name)
+            if on_progress is not None:
+                on_progress(
+                    ProgressEvent(
+                        phase="scan",
+                        message=f"Scanning {root.name}: {artist_dir.name}",
+                        current=idx - 1,
+                        total=total,
+                        library_name=root.name,
+                    )
+                )
             items.append(self._scan_artist(root, artist_dir, context))
+            if on_progress is not None:
+                on_progress(
+                    ProgressEvent(
+                        phase="scan",
+                        message=f"Scanned {root.name}: {artist_dir.name}",
+                        current=idx,
+                        total=total,
+                        library_name=root.name,
+                    )
+                )
 
         result = LibraryScan(
             root=root,

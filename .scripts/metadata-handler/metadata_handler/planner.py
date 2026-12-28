@@ -17,6 +17,8 @@ from metadata_handler.models import (
     HandlerError,
     MediaUnit,
     PlanAction,
+    ProgressCallback,
+    ProgressEvent,
 )
 from metadata_handler.nfo import NfoStore
 
@@ -134,6 +136,7 @@ class FixExecutor:
         plan: FixPlan,
         *,
         refresh_jellyfin: bool = False,
+        on_progress: ProgressCallback | None = None,
     ) -> ExecutionResult:
         applied = 0
         errors: list[str] = []
@@ -155,7 +158,25 @@ class FixExecutor:
         # Rename deepest dirs first when moving nested folders
         ordered_dirs.sort(key=lambda a: len(Path(a.src).parts), reverse=True)
 
+        total_steps = (
+            len(ordered_files)
+            + len(ordered_dirs)
+            + len(ordered_nfos)
+            + len(ordered_syncs)
+            + (1 if refresh_jellyfin and self.jellyfin is not None else 0)
+        )
+        done = 0
+
         for action in ordered_files:
+            if on_progress is not None:
+                on_progress(
+                    ProgressEvent(
+                        phase="apply",
+                        message=action.description,
+                        current=done,
+                        total=total_steps,
+                    )
+                )
             try:
                 src = Path(action.src)
                 if action.action_type == "delete_file":
@@ -173,8 +194,18 @@ class FixExecutor:
             except (OSError, HandlerError) as exc:
                 logger.error("Action failed ({}): {}", action.description, exc)
                 errors.append(f"{action.description}: {exc}")
+            done += 1
 
         for action in ordered_dirs:
+            if on_progress is not None:
+                on_progress(
+                    ProgressEvent(
+                        phase="apply",
+                        message=action.description,
+                        current=done,
+                        total=total_steps,
+                    )
+                )
             try:
                 src = Path(action.src)
                 old_dirs.append(src.parent)
@@ -185,8 +216,18 @@ class FixExecutor:
             except (OSError, HandlerError) as exc:
                 logger.error("Action failed ({}): {}", action.description, exc)
                 errors.append(f"{action.description}: {exc}")
+            done += 1
 
         for action in ordered_nfos:
+            if on_progress is not None:
+                on_progress(
+                    ProgressEvent(
+                        phase="apply",
+                        message=action.description,
+                        current=done,
+                        total=total_steps,
+                    )
+                )
             try:
                 dst = Path(action.dst)
                 NfoStore.write_raw(dst, action.nfo_content)
@@ -195,6 +236,7 @@ class FixExecutor:
             except (OSError, HandlerError) as exc:
                 logger.error("Action failed ({}): {}", action.description, exc)
                 errors.append(f"{action.description}: {exc}")
+            done += 1
 
         # Remove emptied source episode/album directories and empty parent dirs up to library_root
         for directory in sorted(set(old_dirs), key=lambda p: len(p.parts), reverse=True):
@@ -218,7 +260,17 @@ class FixExecutor:
                 pass
 
         for action in ordered_syncs:
+            if on_progress is not None:
+                on_progress(
+                    ProgressEvent(
+                        phase="apply",
+                        message=action.description,
+                        current=done,
+                        total=total_steps,
+                    )
+                )
             if action.remote_id is None:
+                done += 1
                 continue
             try:
                 if action.action_type == "sync_sonarr_path" and self.sonarr is not None:
@@ -238,9 +290,19 @@ class FixExecutor:
             except HandlerError as exc:
                 logger.error("Remote sync failed ({}): {}", action.description, exc)
                 errors.append(f"{action.description}: {exc}")
+            done += 1
 
         jellyfin_refreshed = False
         if refresh_jellyfin and self.jellyfin is not None:
+            if on_progress is not None:
+                on_progress(
+                    ProgressEvent(
+                        phase="jellyfin",
+                        message="Triggering Jellyfin library refresh...",
+                        current=done,
+                        total=total_steps,
+                    )
+                )
             try:
                 self.jellyfin.refresh_library()
                 logger.info("REFRESH Jellyfin library completed")
@@ -248,6 +310,17 @@ class FixExecutor:
             except HandlerError as exc:
                 logger.error("Jellyfin refresh failed: {}", exc)
                 errors.append(f"Jellyfin refresh failed: {exc}")
+            done += 1
+
+        if on_progress is not None and total_steps > 0:
+            on_progress(
+                ProgressEvent(
+                    phase="apply",
+                    message=f"Applied {applied} action(s).",
+                    current=done,
+                    total=total_steps,
+                )
+            )
 
         return ExecutionResult(
             applied=applied,
