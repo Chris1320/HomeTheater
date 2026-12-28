@@ -40,7 +40,7 @@ All four workflows live in n8n under project `Chris Tayao <me@chrisfromnowhere.m
 | `HomeTheater - Registration Portal` | `2LR4BbMET4d5Kivg` | [HomeTheater - Registration Portal.json](../.scripts/n8n/workflows/HomeTheater%20-%20Registration%20Portal.json) | Serves the onboarding HTML page, runs Discord OAuth2 verification, encrypts passwords, saves pending rows, and notifies `#logs`. |
 | `HomeTheater - Mod Approval Dashboard` | `VMNzMrCAclCdImWP` | [HomeTheater - Mod Approval Dashboard.json](../.scripts/n8n/workflows/HomeTheater%20-%20Mod%20Approval%20Dashboard.json) | Serves the Basic Auth review UI, creates Jellyfin users with policies, assigns `Watcher`, wipes passwords, and posts to `#welcome` and `#logs`. |
 | `HomeTheater - Member Reconciliation` | `Hd9G995bl5Ml3Buo` | [HomeTheater - Member Reconciliation.json](../.scripts/n8n/workflows/HomeTheater%20-%20Member%20Reconciliation.json) | Runs every 15 minutes (and manually) to sync `HomeTheater - Member Links` with Discord membership/`Watcher` and Jellyfin user state/sessions. |
-| `HomeTheater - Error Notifier` | `lsnj13ecrmOi5Mgx` | Not tracked in git | Catches unhandled production errors via `errorWorkflow` and posts embeds to `behind-the-scenes > #server-updates`. Excluded from git because its `Configuration` node stores the live Discord webhook token URL. |
+| `HomeTheater - Error Notifier` | `lsnj13ecrmOi5Mgx` | [HomeTheater - Error Notifier.json](../.scripts/n8n/workflows/HomeTheater%20-%20Error%20Notifier.json) | Catches unhandled production errors via `errorWorkflow` and posts embeds to `behind-the-scenes > #server-updates`. Reads its Discord webhook URL from `[Personal] HomeTheater Secrets`. |
 
 ### Default UUID webhook paths
 
@@ -148,21 +148,21 @@ Add the `/webhook-test/` equivalent only if testing draft webhooks manually.
 
 | Credential name | Type | Used for |
 | --- | --- | --- |
-| `[Personal] HomeTheater Secrets` | `globalConstantsApi` | Stores `encryption_key`, `discord_client_secret`, and optional `seerr_api_key` (from **Seerr > Settings > General**). |
+| `[Personal] HomeTheater Secrets` | `globalConstantsApi` | Stores `encryption_key`, `discord_client_secret`, `discord_error_webhook_url`, `n8n_base_url`, `mod_dashboard_url`, and optional `seerr_api_key` (from **Seerr > Settings > General**). |
 | `[Personal] HomeTheater` | `discordBotApi` | Sends channel messages/embeds and assigns the `Watcher` role. |
 | `[Personal] Thirio Jellyfin Header Auth` | `httpHeaderAuth` | Calls Jellyfin `/Users`, `/Users/New`, `/Library/VirtualFolders`, and `/Users/{id}/Policy`. |
 | `[Personal] HomeTheater Approval Flow` | `httpBasicAuth` | Protects `GET Mod Dashboard` (which mints the 1-hour `ht_mod_v1` token for API calls). |
 
 ### Workflow `Configuration` node fields
 
-- **Registration Portal (`Configuration`):** `publicBaseUrl`, `discordClientId`, `discordGuildId`, `watcherRoleId`, `logsChannelId`, `jellyfinUrl`, `modDashboardUrl`, `minPwLength` (`10`), and `requireSpecialChar` (`false`).
+- **Registration Portal (`Configuration`):** `discordClientId`, `discordGuildId`, `watcherRoleId`, `logsChannelId`, `jellyfinUrl`, `minPwLength` (`10`), and `requireSpecialChar` (`false`). Base n8n and Mod Dashboard URLs come from `n8n_base_url` (with origin fallback from the incoming webhook URL) and `mod_dashboard_url` in `[Personal] HomeTheater Secrets`.
 - **Mod Approval Dashboard (`Configuration`):** `discordGuildId`, `watcherRoleId`, `logsChannelId`, `welcomeChannelId`, `jellyfinUrl`, `seerrUrl`, `jellyfinEnableAllFolders` (`true`), `jellyfinAllowedLibraries` (names or ItemId GUIDs when `jellyfinEnableAllFolders` is `false`), `jellyfinEnableRemoteAccess` (`true`), `jellyfinEnableContentDownloading` (`false`), `jellyfinEnableTranscoding` (`false`), and `jellyfinMaxActiveSessions` (`2`).
 - **Mod Approval Dashboard (`Links Configuration`):** `discordGuildId`, `watcherRoleId`, `welcomeChannelId`, `logsChannelId`, `jellyfinUrl`, and `seerrUrl`.
 - **Member Reconciliation (`Configuration`):** `discordGuildId`, `watcherRoleId`, `logsChannelId`, `jellyfinUrl`, and `seerrUrl`.
 
 ## Error handling and quirks
 
-- **Error notifier.** `HomeTheater - Error Notifier` (`lsnj13ecrmOi5Mgx`) is published and linked via `settings.errorWorkflow` on both workflows. It formats the workflow name, failed node, execution mode, links, truncated error message, and optional stack trace into an embed posted to `behind-the-scenes > #server-updates` (`https://discord.com/api/webhooks/<id>/<token>`), retrying up to 3 times.
+- **Error notifier.** `HomeTheater - Error Notifier` (`lsnj13ecrmOi5Mgx`) is published and linked via `settings.errorWorkflow` on the HomeTheater workflows. It reads `discord_error_webhook_url` and `n8n_base_url` from `[Personal] HomeTheater Secrets`, formats the workflow name, failed node, execution mode, links, truncated error message, and optional stack trace into an embed posted to `behind-the-scenes > #server-updates`, and retries up to 3 times. It skips posting when `discord_error_webhook_url` is unset.
 - **Continue-on-error nodes.** Error workflows only run on unhandled production failures. The Discord notification nodes (`Notify Mods in #logs`, `Announce in #welcome`, `Log Approval in #logs`, `Log Denial in #logs`) use `onError: continueRegularOutput`, so a Discord permission issue does not drop a saved request or block Jellyfin provisioning, and will not fire `HomeTheater - Error Notifier`.
 - **Embed color formats.** n8n's Discord v2 node expects `#RRGGBB` hex strings (`#FFA500`, `#10B981`, `#E74C3C`), not decimal strings. Sending decimal strings returns `The parameter Color is not properly formatted`. Raw HTTP POST calls to Discord webhooks (as used in `HomeTheater - Error Notifier`) expect decimal integers (`15158332`).
 
