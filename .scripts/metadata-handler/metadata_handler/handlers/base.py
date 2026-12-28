@@ -33,14 +33,24 @@ from metadata_handler.models import (
 from metadata_handler.naming import MediaProber, YtDlpMetadata
 from metadata_handler.nfo import NfoStore
 
-VIDEO_EXTENSIONS = frozenset({".mkv", ".mp4", ".webm", ".mov", ".avi"})
+VIDEO_EXTENSIONS = frozenset({".mkv", ".mp4", ".webm", ".mov", ".avi", ".m4v"})
 IMAGE_EXTENSIONS = frozenset({".jpg", ".jpeg", ".png", ".webp", ".svg"})
 SUBTITLE_EXTENSIONS = frozenset({".srt", ".vtt", ".ass", ".ssa", ".sub"})
 LOGO_VARIANTS = ("logo.png", "logo.svg", "logo.jpg", "logo.jpeg", "logo.webp")
 SEASON_FOLDER_RE = re.compile(r"^Season\s+(\d+)$", re.IGNORECASE)
 EPISODE_TAG_RE = re.compile(r"S(\d+)E(\d+)(?:\s*-\s*(\d+))?", re.IGNORECASE)
 AIR_DATE_RE = re.compile(r"\b(\d{4}-\d{2}-\d{2})\b")
-TRAILER_NAMES = frozenset({"trailer.mkv", "trailer.mp4", "trailer.webm", "trailer.trickplay"})
+TRAILER_NAMES = frozenset(
+    {
+        "trailer.mkv",
+        "trailer.mp4",
+        "trailer.webm",
+        "trailer.mov",
+        "trailer.avi",
+        "trailer.m4v",
+        "trailer.trickplay",
+    }
+)
 
 
 def stable_id(*parts: str) -> str:
@@ -257,13 +267,18 @@ def check_root_artwork(
                 )
 
     if check_trailer:
-        trailer = collection_dir / "trailer.mkv"
-        if not trailer.is_file():
+        has_trailer = any(
+            entry.is_file()
+            and entry.stem.lower() == "trailer"
+            and entry.suffix.lower() in VIDEO_EXTENSIONS
+            for entry in collection_dir.iterdir()
+        )
+        if not has_trailer:
             issues.append(
                 Issue(
                     code="missing_trailer",
                     severity="warning",
-                    message="Missing trailer.mkv.",
+                    message="Missing trailer video.",
                     path=f"{rel_dir}/trailer.mkv",
                     fixable=False,
                 )
