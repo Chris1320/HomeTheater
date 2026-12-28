@@ -93,10 +93,10 @@ class NfoStore:
         return NfoMetadata(
             path=path,
             root_tag=root.tag,
-            title=_child_text(root, "title"),
-            sort_title=_child_text(root, "sorttitle"),
+            title=_child_text(root, "title") or _child_text(root, "name"),
+            sort_title=_child_text(root, "sorttitle") or _child_text(root, "sortname"),
             year=_child_text(root, "year"),
-            plot=_child_text(root, "plot"),
+            plot=_child_text(root, "plot") or _child_text(root, "biography"),
             aired=_child_text(root, "aired") or _child_text(root, "premiered"),
             season=_child_text(root, "season"),
             episode=_child_text(root, "episode"),
@@ -123,19 +123,25 @@ class NfoStore:
         else:
             root = ET.Element(meta.root_tag or "movie")
 
-        _set_or_create(root, "title", meta.title.strip())
-        _set_or_create(root, "sorttitle", meta.sort_title.strip())
-        _set_or_create(root, "year", meta.year.strip())
-        _set_or_create(root, "plot", meta.plot.strip())
-        if root.tag in {"episodedetails", "musicvideo"}:
-            _set_or_create(root, "aired", meta.aired.strip())
+        if root.tag == "artist":
+            _set_or_create(root, "name", meta.title.strip())
+            _set_or_create(root, "title", meta.title.strip())
+            _set_or_create(root, "sortname", meta.sort_title.strip())
+            _set_or_create(root, "biography", meta.plot.strip())
         else:
-            _set_or_create(root, "premiered", meta.aired.strip())
+            _set_or_create(root, "title", meta.title.strip())
+            _set_or_create(root, "sorttitle", meta.sort_title.strip())
+            _set_or_create(root, "year", meta.year.strip())
+            _set_or_create(root, "plot", meta.plot.strip())
+            if root.tag in {"episodedetails", "musicvideo"}:
+                _set_or_create(root, "aired", meta.aired.strip())
+            else:
+                _set_or_create(root, "premiered", meta.aired.strip())
 
-        if root.tag in {"episodedetails", "season"}:
-            _set_or_create(root, "season", meta.season.strip())
-        if root.tag == "episodedetails":
-            _set_or_create(root, "episode", meta.episode.strip())
+            if root.tag in {"episodedetails", "season"}:
+                _set_or_create(root, "season", meta.season.strip())
+            if root.tag == "episodedetails":
+                _set_or_create(root, "episode", meta.episode.strip())
 
         if meta.studio.strip() or root.find("studio") is not None:
             _set_or_create(root, "studio", meta.studio.strip())
@@ -339,3 +345,18 @@ class NfoStore:
                 el.text = cleaned
                 existing_artists.add(key)
         return _serialize_tree(root)
+
+    @staticmethod
+    def from_music_artist(
+        nfo_path: Path,
+        name: str,
+        genres: list[str] | None = None,
+    ) -> str:
+        meta = NfoMetadata(
+            path=nfo_path,
+            root_tag="artist",
+            title=name,
+            genres=list(genres or ()),
+            lockdata=False,
+        )
+        return NfoStore.build_xml(meta, existing_path=nfo_path)

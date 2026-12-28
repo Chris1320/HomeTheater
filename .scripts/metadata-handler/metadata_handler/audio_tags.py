@@ -251,20 +251,21 @@ class AudioTagStore:
     def render_picard_rel_path(meta: AudioTagMetadata) -> tuple[str, str, str] | None:
         """
         Render the user's MusicBrainz Picard naming script:
-          $if2(%albumartist%,%artist%)/
+          $if2($getmulti(%albumartist%,0),$getmulti(%artist%,0))/
           $if2(%album%,[standalone recordings])/
           $if($gt(%totaldiscs%,1),%discnumber%-,)
           $if($and(%album%,%tracknumber%),$num(%tracknumber%,2) - ,)
           %artist% - %title%
         """
-        artist_joined = "; ".join(a.strip() for a in meta.artists if a.strip())
-        albumartist_joined = "; ".join(a.strip() for a in meta.albumartists if a.strip())
+        artists_clean = [a.strip() for a in meta.artists if a.strip()]
+        albumartists_clean = [a.strip() for a in meta.albumartists if a.strip()]
+        artist_joined = "; ".join(artists_clean)
         title = meta.title.strip()
         if not artist_joined or not title:
             return None
 
-        artist_raw = albumartist_joined or artist_joined
-        artist_folder = _sanitize_picard_component(artist_raw)
+        primary_artist = albumartists_clean[0] if albumartists_clean else artists_clean[0]
+        artist_folder = _sanitize_picard_component(primary_artist)
 
         album_raw = meta.album.strip()
         if album_raw:

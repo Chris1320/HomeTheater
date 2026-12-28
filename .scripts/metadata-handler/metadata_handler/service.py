@@ -533,10 +533,12 @@ class LibraryService:
             len(plan.actions),
             refresh_jellyfin,
         )
+        lib = self._get_library(plan.library_id)
         executor = FixExecutor(
             sonarr=self.sonarr,
             radarr=self.radarr,
             jellyfin=self.jellyfin,
+            library_root=lib.path.resolve(),
         )
         result = executor.execute(plan, refresh_jellyfin=refresh_jellyfin)
         logger.info(
