@@ -159,6 +159,7 @@ class FixExecutor:
             try:
                 src = Path(action.src)
                 if action.action_type == "delete_file":
+                    old_dirs.append(src.parent)
                     if src.is_file():
                         src.unlink()
                     logger.info("DELETE {}", src)

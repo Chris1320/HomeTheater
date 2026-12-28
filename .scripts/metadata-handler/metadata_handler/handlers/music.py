@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import final
@@ -9,6 +10,9 @@ from typing import final
 from loguru import logger
 
 from metadata_handler.audio_tags import AUDIO_EXTENSIONS, AudioTagStore
+
+_LRC_DISC_TRACK_RE = re.compile(r"^(\d+)-(\d{1,3})(?:[\s._-]|$)")
+_LRC_TRACK_RE = re.compile(r"^(\d{1,3})(?:[\s._-]|$)")
 from metadata_handler.handlers.base import (
     IMAGE_EXTENSIONS,
     LibraryHandler,
@@ -79,7 +83,7 @@ class MusicHandler(LibraryHandler):
         )
         if stray_tracks:
             units = [
-                self._scan_track(root, item_id, track)
+                self._scan_track(root, item_id, track)[0]
                 for track in stray_tracks
             ]
             seasons.append(
@@ -97,14 +101,26 @@ class MusicHandler(LibraryHandler):
             seasons.append(self._scan_album(root, item_id, album_dir, idx))
 
         all_units = [u for s in seasons for u in s.units]
-        stays_in_artist_dir = not all_units or any(
+        has_staying_units = any(
             not u.expected_rel_dir
             or u.expected_rel_dir.split("/", 1)[0] == artist_dir.name
             for u in all_units
         )
-        if nfo_path is not None:
+        if not all_units:
+            if nfo_path is not None:
+                issues.append(
+                    Issue(
+                        code="orphaned_artist_nfo",
+                        severity="warning",
+                        message="Artist folder has no tracks; stale artist.nfo can be removed.",
+                        path=f"{artist_dir.name}/artist.nfo",
+                        fixable=True,
+                        fix_kind="delete_orphaned_artist_nfo",
+                    )
+                )
+        elif nfo_path is not None:
             _ = read_nfo_safely(nfo_path, issues, f"{artist_dir.name}/artist.nfo")
-        elif stays_in_artist_dir:
+        elif has_staying_units:
             issues.append(
                 Issue(
                     code="missing_nfo",
@@ -153,7 +169,62 @@ class MusicHandler(LibraryHandler):
             for p in album_dir.rglob("*")
             if p.is_file() and p.suffix.lower() in AUDIO_EXTENSIONS
         )
-        units = [self._scan_track(root, item_id, track) for track in tracks]
+        track_entries = [self._scan_track(root, item_id, track) for track in tracks]
+        claimed_lrcs: set[Path] = {
+            sc.path
+            for unit, _, _ in track_entries
+            for sc in unit.sidecars
+            if sc.path.suffix.lower() == ".lrc"
+        }
+        unclaimed_lrcs = sorted(
+            p
+            for p in album_dir.rglob("*")
+            if p.is_file() and p.suffix.lower() == ".lrc" and p not in claimed_lrcs
+        )
+        for lrc_path in unclaimed_lrcs:
+            lrc_disc: int | None = None
+            lrc_track: int | None = None
+            disc_match = _LRC_DISC_TRACK_RE.match(lrc_path.stem)
+            if disc_match is not None:
+                lrc_disc = int(disc_match.group(1))
+                lrc_track = int(disc_match.group(2))
+            else:
+                track_match = _LRC_TRACK_RE.match(lrc_path.stem)
+                if track_match is not None:
+                    lrc_track = int(track_match.group(1))
+            if lrc_track is None:
+                continue
+            candidates = [
+                unit
+                for unit, disc_num, track_num in track_entries
+                if unit.dir_path == lrc_path.parent
+                and not any(sc.path.suffix.lower() == ".lrc" for sc in unit.sidecars)
+                and track_num == lrc_track
+                and (lrc_disc is None or disc_num == lrc_disc)
+            ]
+            if len(candidates) == 1:
+                unit = candidates[0]
+                rel_lrc = lrc_path.relative_to(root.path).as_posix()
+                unit.sidecars.append(
+                    SidecarFile(path=lrc_path, rel_path=rel_lrc, kind="subtitle")
+                )
+                claimed_lrcs.add(lrc_path)
+                expected_lrc_name = (
+                    unit.expected_stem
+                    or (unit.video_path.stem if unit.video_path else lrc_path.stem)
+                ) + ".lrc"
+                unit.issues.append(
+                    Issue(
+                        code="misnamed_lrc",
+                        severity="warning",
+                        message=f"Lyrics '{lrc_path.name}' should be named '{expected_lrc_name}'.",
+                        path=rel_lrc,
+                        fixable=True,
+                        fix_kind="move_music_track",
+                    )
+                )
+
+        units = [unit for unit, _, _ in track_entries]
         rel_album = album_dir.relative_to(root.path).as_posix()
         album_issues: list[Issue] = []
         album_nfo = album_dir / "album.nfo"
@@ -182,7 +253,9 @@ class MusicHandler(LibraryHandler):
         )
 
     @staticmethod
-    def _scan_track(root: LibraryRoot, item_id: str, audio_path: Path) -> MediaUnit:
+    def _scan_track(
+        root: LibraryRoot, item_id: str, audio_path: Path
+    ) -> tuple[MediaUnit, int | None, int | None]:
         rel_path = audio_path.relative_to(root.path).as_posix()
         rel_dir = audio_path.parent.relative_to(root.path).as_posix()
         unit_id = make_unit_id(root.id, item_id, rel_path)
@@ -213,14 +286,18 @@ class MusicHandler(LibraryHandler):
                     fixable=False,
                 )
             )
-            return MediaUnit(
-                id=unit_id,
-                title=audio_path.stem,
-                rel_dir=rel_dir,
-                dir_path=audio_path.parent,
-                video_path=audio_path,
-                sidecars=sidecars,
-                issues=issues,
+            return (
+                MediaUnit(
+                    id=unit_id,
+                    title=audio_path.stem,
+                    rel_dir=rel_dir,
+                    dir_path=audio_path.parent,
+                    video_path=audio_path,
+                    sidecars=sidecars,
+                    issues=issues,
+                ),
+                None,
+                None,
             )
 
         if not meta.title:
@@ -284,18 +361,22 @@ class MusicHandler(LibraryHandler):
                     )
                 )
 
-        return MediaUnit(
-            id=unit_id,
-            title=meta.title or audio_path.stem,
-            rel_dir=rel_dir,
-            dir_path=audio_path.parent,
-            video_path=audio_path,
-            air_date=meta.date,
-            expected_rel_dir=expected_rel_dir,
-            expected_stem=expected_stem,
-            sidecars=sidecars,
-            issues=issues,
-            media_summary=meta.to_media_summary(),
+        return (
+            MediaUnit(
+                id=unit_id,
+                title=meta.title or audio_path.stem,
+                rel_dir=rel_dir,
+                dir_path=audio_path.parent,
+                video_path=audio_path,
+                air_date=meta.date,
+                expected_rel_dir=expected_rel_dir,
+                expected_stem=expected_stem,
+                sidecars=sidecars,
+                issues=issues,
+                media_summary=meta.to_media_summary(),
+            ),
+            meta.disc_number,
+            meta.track_number,
         )
 
     def build_autofix_actions(
@@ -313,6 +394,8 @@ class MusicHandler(LibraryHandler):
         warnings: list[str] = []
         album_nfo_only = fix_kind == "generate_album_nfo"
         artist_nfo_only = fix_kind == "generate_artist_nfo"
+        orphan_artist_nfo_only = fix_kind == "delete_orphaned_artist_nfo"
+        planned_artist_nfos: set[Path] = set()
 
         target_items = [it for it in scan.items if item_id is None or it.id == item_id]
         for item in target_items:
@@ -332,7 +415,7 @@ class MusicHandler(LibraryHandler):
                     target_dir = scan.root.path / unit.expected_rel_dir
                     season_target_dirs.add(target_dir)
                     target_stem = unit.expected_stem
-                    if not album_nfo_only and not artist_nfo_only:
+                    if not album_nfo_only and not artist_nfo_only and not orphan_artist_nfo_only:
                         for sc in unit.sidecars:
                             dst = target_dir / f"{target_stem}{sc.path.suffix}"
                             if sc.path != dst:
@@ -358,6 +441,7 @@ class MusicHandler(LibraryHandler):
                 if (
                     not album_nfo_only
                     and not artist_nfo_only
+                    and not orphan_artist_nfo_only
                     and single_target is not None
                     and single_target != season.dir_path
                 ):
@@ -373,6 +457,7 @@ class MusicHandler(LibraryHandler):
                                     fix_kind="move_music_track",
                                 )
                             )
+                    planned_srcs = {a.src for a in actions}
                     for entry in sorted(season.dir_path.iterdir()):
                         if (
                             entry.is_file()
@@ -389,9 +474,26 @@ class MusicHandler(LibraryHandler):
                                         fix_kind="move_music_track",
                                     )
                                 )
+                        elif (
+                            entry.is_file()
+                            and entry.suffix.lower() == ".lrc"
+                            and str(entry) not in planned_srcs
+                        ):
+                            dst_lrc = single_target / entry.name
+                            if not dst_lrc.exists():
+                                actions.append(
+                                    PlanAction(
+                                        action_type="move_file",
+                                        src=str(entry),
+                                        dst=str(dst_lrc),
+                                        description=f"Move lyrics {entry.name} -> {dst_lrc.relative_to(scan.root.path).as_posix()}",
+                                        fix_kind="move_music_track",
+                                    )
+                                )
 
                 if (
                     not artist_nfo_only
+                    and not orphan_artist_nfo_only
                     and season.nfo_path is None
                     and season.name not in {"[standalone recordings]", "(root)"}
                     and season.units
@@ -437,48 +539,52 @@ class MusicHandler(LibraryHandler):
 
             if unit_id is None and season_name is None and not album_nfo_only:
                 all_units = [u for s in item.seasons for u in s.units]
-                target_artist_dirs = {
-                    scan.root.path / u.expected_rel_dir.split("/", 1)[0]
-                    for u in all_units
-                    if u.expected_rel_dir
-                }
-                stays_in_artist_dir = not all_units or any(
+                has_staying_units = any(
                     not u.expected_rel_dir
                     or u.expected_rel_dir.split("/", 1)[0] == item.dir_path.name
                     for u in all_units
                 )
-                if (
-                    not artist_nfo_only
-                    and item.nfo_path is not None
-                    and not stays_in_artist_dir
-                    and len(target_artist_dirs) == 1
-                ):
-                    dst_artist_nfo = next(iter(target_artist_dirs)) / "artist.nfo"
-                    if dst_artist_nfo != item.nfo_path and not dst_artist_nfo.exists():
+                if not all_units:
+                    if item.nfo_path is not None and not artist_nfo_only:
                         actions.append(
                             PlanAction(
-                                action_type="move_file",
+                                action_type="delete_file",
                                 src=str(item.nfo_path),
-                                dst=str(dst_artist_nfo),
-                                description=f"Move artist.nfo -> {dst_artist_nfo.relative_to(scan.root.path).as_posix()}",
+                                dst="",
+                                description=f"Delete stale {item.dir_path.name}/artist.nfo in empty artist folder",
+                                fix_kind="delete_orphaned_artist_nfo",
+                            )
+                        )
+                elif not has_staying_units:
+                    if (
+                        item.nfo_path is not None
+                        and not artist_nfo_only
+                        and not orphan_artist_nfo_only
+                    ):
+                        actions.append(
+                            PlanAction(
+                                action_type="delete_file",
+                                src=str(item.nfo_path),
+                                dst="",
+                                description=f"Delete obsolete {item.dir_path.name}/artist.nfo",
                                 fix_kind="move_music_track",
                             )
                         )
-                elif item.nfo_path is None and (artist_nfo_only or stays_in_artist_dir):
+                elif item.nfo_path is None and not orphan_artist_nfo_only:
                     nfo_dst = item.dir_path / "artist.nfo"
-                    if not nfo_dst.exists():
-                        genres: list[str] = []
+                    if not nfo_dst.exists() and nfo_dst not in planned_artist_nfos:
+                        genres_stay: list[str] = []
                         for u in all_units:
                             if u.video_path is not None:
                                 try:
-                                    genres = AudioTagStore.read(u.video_path).genres
+                                    genres_stay = AudioTagStore.read(u.video_path).genres
                                     break
                                 except HandlerError:
                                     continue
                         xml = NfoStore.from_music_artist(
                             nfo_dst,
                             name=item.title,
-                            genres=genres,
+                            genres=genres_stay,
                         )
                         actions.append(
                             PlanAction(
@@ -491,6 +597,7 @@ class MusicHandler(LibraryHandler):
                                 fix_kind="generate_artist_nfo",
                             )
                         )
+                        planned_artist_nfos.add(nfo_dst)
 
         if fix_kind is not None:
             actions = [a for a in actions if a.fix_kind == fix_kind]
