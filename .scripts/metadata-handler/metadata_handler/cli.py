@@ -193,7 +193,13 @@ def main(argv: list[str] | None = None) -> int:
     )
     app = create_app(service)
     try:
-        app.run(host=config.host, port=config.port, debug=False, use_reloader=False)
+        app.run(
+            host=config.host,
+            port=config.port,
+            debug=False,
+            use_reloader=False,
+            threaded=True,
+        )
     finally:
         service.close()
     return 0

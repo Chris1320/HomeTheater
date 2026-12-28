@@ -19,6 +19,12 @@
 
   const els = {
     toastStack: document.getElementById("toast-stack"),
+    progressBanner: document.getElementById("progress-banner"),
+    progressPhase: document.getElementById("progress-phase"),
+    progressMessage: document.getElementById("progress-message"),
+    progressCount: document.getElementById("progress-count"),
+    progressTrack: document.getElementById("progress-track"),
+    progressFill: document.getElementById("progress-fill"),
     serviceStatus: document.getElementById("service-status"),
     libraryList: document.getElementById("library-list"),
     libraryStats: document.getElementById("library-stats"),
@@ -145,6 +151,111 @@
 
   function clearNotice() {
     els.toastStack.replaceChildren();
+  }
+
+  function showProgress(evt) {
+    const phase = String((evt && evt.phase) || "scan").toUpperCase();
+    const message = (evt && evt.message) || "Working...";
+    const current = Number((evt && evt.current) || 0);
+    const total = Number((evt && evt.total) || 0);
+
+    els.progressBanner.hidden = false;
+    els.progressPhase.textContent = phase;
+    els.progressMessage.textContent = message;
+
+    if (total > 0) {
+      const clamped = Math.max(0, Math.min(current, total));
+      const pct = Math.min(100, Math.round((clamped / total) * 100));
+      els.progressCount.textContent = `${clamped} / ${total} (${pct}%)`;
+      els.progressFill.classList.remove("progress-indeterminate");
+      els.progressFill.style.width = `${pct}%`;
+      els.progressTrack.setAttribute("aria-valuenow", String(pct));
+    } else {
+      els.progressCount.textContent = "Working...";
+      els.progressFill.classList.add("progress-indeterminate");
+      els.progressTrack.removeAttribute("aria-valuenow");
+    }
+  }
+
+  function hideProgress() {
+    els.progressBanner.hidden = true;
+    els.progressFill.classList.remove("progress-indeterminate");
+    els.progressFill.style.width = "0%";
+    els.progressCount.textContent = "";
+    els.progressTrack.setAttribute("aria-valuenow", "0");
+  }
+
+  function setBusy(isBusy) {
+    els.btnRescanAll.disabled = isBusy;
+    els.btnRescanLib.disabled = isBusy || !state.activeLibId;
+    els.btnFixLib.disabled = isBusy || !state.activeLibId;
+  }
+
+  async function streamPost(url, payload, onProgress) {
+    const res = await fetch(url, {
+      method: "POST",
+      cache: "no-store",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload || {}),
+    });
+    if (!res.ok) {
+      let message = `HTTP ${res.status}`;
+      try {
+        const errData = await res.json();
+        if (errData && errData.error) message = errData.error;
+      } catch {
+        // Fallback to HTTP status message.
+      }
+      throw new Error(message);
+    }
+    if (!res.body) {
+      throw new Error("Streaming response body is unavailable.");
+    }
+
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    let donePayload = null;
+    let streamError = null;
+
+    const processBlock = (block) => {
+      if (!block.trim()) return;
+      let eventName = "message";
+      const dataLines = [];
+      for (const rawLine of block.split(/\r?\n/)) {
+        if (rawLine.startsWith(":")) continue;
+        if (rawLine.startsWith("event:")) {
+          eventName = rawLine.slice(6).trim();
+        } else if (rawLine.startsWith("data:")) {
+          dataLines.push(rawLine.slice(5).trim());
+        }
+      }
+      if (dataLines.length === 0) return;
+      const data = JSON.parse(dataLines.join("\n"));
+      if (eventName === "progress") {
+        if (onProgress) onProgress(data);
+      } else if (eventName === "done") {
+        donePayload = data;
+      } else if (eventName === "error") {
+        streamError = new Error(data.error || "Stream failed.");
+      }
+    };
+
+    while (true) {
+      const { value, done } = await reader.read();
+      if (value) {
+        buffer += decoder.decode(value, { stream: true });
+        const parts = buffer.split(/\r?\n\r?\n/);
+        buffer = parts.pop() || "";
+        for (const part of parts) processBlock(part);
+      }
+      if (done) break;
+    }
+    buffer += decoder.decode();
+    if (buffer.trim()) processBlock(buffer);
+    if (streamError) throw streamError;
+    if (donePayload === null) throw new Error("Stream ended without a final result.");
+    return donePayload;
   }
 
   async function api(url, options = {}) {
@@ -1012,11 +1123,30 @@
   }
 
   async function loadState() {
-    const data = await api("/api/state");
+    const isInitial = !state.activeLibId;
+    const data = await api(isInitial ? "/api/state?lazy=1" : "/api/state");
     state.services = data.services;
     state.libraries = data.libraries;
     renderServices();
     renderLibraries();
+    if (isInitial && data.needs_scan) {
+      setBusy(true);
+      showProgress({ phase: "scan", message: "Starting initial library scan...", current: 0, total: 0 });
+      try {
+        const res = await streamPost("/api/rescan/stream", { only_unscanned: true }, showProgress);
+        if (res.services) {
+          state.services = res.services;
+          renderServices();
+        }
+        if (res.libraries) {
+          state.libraries = res.libraries;
+          renderLibraries();
+        }
+      } finally {
+        hideProgress();
+        setBusy(false);
+      }
+    }
     if (!state.activeLibId && state.libraries.length > 0) {
       await selectLibrary(state.libraries[0].id);
     }
@@ -1155,15 +1285,18 @@
     const buttons = Array.from(els.confirmActions.querySelectorAll("button"));
     for (const btn of buttons) btn.disabled = true;
     els.confirmApplyBtn.disabled = true;
+    setBusy(true);
+    showProgress({ phase: "apply", message: "Applying selected action...", current: 0, total: 1 });
     try {
-      const res = await api("/api/plan/apply", {
-        method: "POST",
-        body: JSON.stringify({
+      const res = await streamPost(
+        "/api/plan/apply/stream",
+        {
           plan_id: planId,
           action_indices: [index],
           refresh_jellyfin: els.confirmRefreshJf.checked,
-        }),
-      });
+        },
+        showProgress
+      );
       const matchedId = await applyRefreshedState(res, prevItem);
       const msg = `Applied ${res.applied} action(s).`
         + (res.arr_synced.length ? ` Synced: ${res.arr_synced.join(", ")}.` : "")
@@ -1200,6 +1333,8 @@
     } catch (err) {
       showNotice(err.message, "error");
     } finally {
+      hideProgress();
+      setBusy(false);
       for (const btn of buttons) btn.disabled = false;
       updateConfirmSelectionUI();
     }
@@ -1434,27 +1569,38 @@
   function bindEvents() {
     els.btnRescanAll.addEventListener("click", async () => {
       const prevItem = state.activeItemDetail;
+      setBusy(true);
+      showProgress({ phase: "scan", message: "Rescanning all libraries...", current: 0, total: 0 });
       try {
-        const res = await api("/api/rescan", { method: "POST", body: "{}" });
+        const res = await streamPost("/api/rescan/stream", {}, showProgress);
         await applyRefreshedState(res, prevItem);
         showNotice("Rescanned all libraries.", "ok");
       } catch (err) {
         showNotice(err.message, "error");
+      } finally {
+        hideProgress();
+        setBusy(false);
       }
     });
 
     els.btnRescanLib.addEventListener("click", async () => {
       if (!state.activeLibId) return;
       const prevItem = state.activeItemDetail;
+      setBusy(true);
+      showProgress({ phase: "scan", message: "Rescanning library...", current: 0, total: 0 });
       try {
-        const res = await api("/api/rescan", {
-          method: "POST",
-          body: JSON.stringify({ library_id: state.activeLibId }),
-        });
+        const res = await streamPost(
+          "/api/rescan/stream",
+          { library_id: state.activeLibId },
+          showProgress
+        );
         await applyRefreshedState(res, prevItem);
         showNotice("Rescanned library.", "ok");
       } catch (err) {
         showNotice(err.message, "error");
+      } finally {
+        hideProgress();
+        setBusy(false);
       }
     });
 
@@ -1510,15 +1656,23 @@
       state.pendingPlanId = null;
       state.pendingPlan = null;
       showNotice(`Applying ${selectedIndices.length} action(s)...`, "info");
+      setBusy(true);
+      showProgress({
+        phase: "apply",
+        message: `Applying ${selectedIndices.length} action(s)...`,
+        current: 0,
+        total: selectedIndices.length,
+      });
       try {
-        const res = await api("/api/plan/apply", {
-          method: "POST",
-          body: JSON.stringify({
+        const res = await streamPost(
+          "/api/plan/apply/stream",
+          {
             plan_id: planId,
             action_indices: selectedIndices,
             refresh_jellyfin: els.confirmRefreshJf.checked,
-          }),
-        });
+          },
+          showProgress
+        );
         await applyRefreshedState(res, prevItem);
         const msg = `Applied ${res.applied} action(s).`
           + (res.arr_synced.length ? ` Synced: ${res.arr_synced.join(", ")}.` : "")
@@ -1527,6 +1681,9 @@
         showNotice(msg, res.errors.length ? "error" : "ok");
       } catch (err) {
         showNotice(err.message, "error");
+      } finally {
+        hideProgress();
+        setBusy(false);
       }
     });
 
