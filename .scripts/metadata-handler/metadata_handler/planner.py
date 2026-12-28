@@ -114,6 +114,7 @@ class FixExecutor:
     sonarr: SonarrClient | None
     radarr: RadarrClient | None
     jellyfin: JellyfinClient | None
+    library_root: Path | None
 
     def __init__(
         self,
@@ -121,10 +122,12 @@ class FixExecutor:
         sonarr: SonarrClient | None = None,
         radarr: RadarrClient | None = None,
         jellyfin: JellyfinClient | None = None,
+        library_root: Path | None = None,
     ) -> None:
         self.sonarr = sonarr
         self.radarr = radarr
         self.jellyfin = jellyfin
+        self.library_root = library_root.resolve() if library_root is not None else None
 
     def execute(
         self,
@@ -192,12 +195,24 @@ class FixExecutor:
                 logger.error("Action failed ({}): {}", action.description, exc)
                 errors.append(f"{action.description}: {exc}")
 
-        # Remove emptied source episode directories
+        # Remove emptied source episode/album directories and empty parent dirs up to library_root
         for directory in sorted(set(old_dirs), key=lambda p: len(p.parts), reverse=True):
             try:
-                if directory.is_dir() and not any(directory.iterdir()):
-                    directory.rmdir()
-                    logger.debug("Pruned empty directory: {}", directory)
+                cur = directory.resolve()
+                while cur.is_dir() and not any(cur.iterdir()):
+                    if self.library_root is not None and cur == self.library_root:
+                        break
+                    cur.rmdir()
+                    logger.debug("Pruned empty directory: {}", cur)
+                    if self.library_root is None:
+                        break
+                    parent = cur.parent
+                    if (
+                        parent == self.library_root
+                        or self.library_root not in parent.parents
+                    ):
+                        break
+                    cur = parent
             except OSError:
                 pass
 

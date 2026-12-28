@@ -854,8 +854,19 @@
     fixBtn.addEventListener("click", () => openAutofixPlan(item.id, null));
     btnWrap.appendChild(fixBtn);
 
-    if (item.media_type !== "music-videos" && item.media_type !== "music") {
-      const nfoName = item.media_type === "radarr" ? "movie.nfo" : "tvshow.nfo";
+    if (item.media_type !== "music-videos") {
+      const nfoName =
+        item.media_type === "radarr"
+          ? "movie.nfo"
+          : item.media_type === "music"
+          ? "artist.nfo"
+          : "tvshow.nfo";
+      const rootTag =
+        item.media_type === "radarr"
+          ? "movie"
+          : item.media_type === "music"
+          ? "artist"
+          : "tvshow";
       const nfoBtn = document.createElement("button");
       nfoBtn.type = "button";
       nfoBtn.className = "inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-semibold text-indigo-200 transition";
@@ -866,7 +877,7 @@
       nfoBtn.addEventListener("click", () =>
         openNfoDialog(
           item.nfo_path || `${item.dir_path}/${nfoName}`,
-          item.media_type === "radarr" ? "movie" : "tvshow",
+          rootTag,
           item.id,
           null
         )
