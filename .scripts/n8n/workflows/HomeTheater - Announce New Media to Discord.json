@@ -3,7 +3,7 @@
   "name": "HomeTheater - Announce New Media to Discord",
   "description": "Receives Jellyfin ItemAdded webhooks, classifies media by Jellyfin library/path, and posts role-mention embeds to category Discord channels.",
   "active": true,
-  "activeVersionId": "3674ea46-bd41-437d-bbfe-baa66c667e65",
+  "activeVersionId": "79870eae-add5-4b42-bfe1-b5eeffe6fc72",
   "createdAt": "2026-12-29T15:55:00.078Z",
   "updatedAt": "2026-12-29T20:15:53.992Z",
   "isArchived": false,
@@ -667,7 +667,7 @@
     }
   ],
   "activeVersion": {
-    "versionId": "3674ea46-bd41-437d-bbfe-baa66c667e65",
+    "versionId": "79870eae-add5-4b42-bfe1-b5eeffe6fc72",
     "workflowId": "z5TK88tG5M2vhqSB",
     "nodes": [
       {
@@ -1026,6 +1026,9 @@
         "onError": "continueRegularOutput"
       },
       {
+        "parameters": {
+          "jsCode": "function main() {\n  const cfg = $('Configuration').first()?.json ?? {};\n  const parsed = $('Convert to JSON').first()?.json ?? {};\n  const detResp = $input.first()?.json ?? {};\n\n  let prevAttempt = 0;\n  try {\n    const waitItem = $('Wait For Metadata').item;\n    const n = Number(waitItem?.json?.attempt || 0);\n    if (Number.isFinite(n) && n > 0) prevAttempt = n;\n  } catch {\n    prevAttempt = 0;\n  }\n  const attempt = prevAttempt + 1;\n\n  const maxAttempts = Math.max(\n    1,\n    Math.min(20, Math.floor(Number(cfg.metadataMaxAttempts ?? 6) || 6))\n  );\n  const waitSeconds = Math.max(\n    5,\n    Math.min(300, Number(cfg.metadataWaitSeconds ?? 30) || 30)\n  );\n\n  const startedAtMs = Number(parsed.pollStartedAtMs || 0);\n  const elapsedMs = startedAtMs > 0 ? Math.max(0, Date.now() - startedAtMs) : 0;\n  const maxElapsedMs = Math.max(0, (maxAttempts - 1) * waitSeconds * 1000 - 2000);\n  const reachedLimit =\n    attempt >= maxAttempts ||\n    (maxAttempts > 1 && startedAtMs > 0 && elapsedMs >= maxElapsedMs);\n\n  const detStatus = Number(detResp.statusCode || 0);\n  const detBody = detResp.body !== undefined ? detResp.body : detResp;\n  /** @type {Array<Record<string, any>>} */\n  const detItems = Array.isArray(detBody?.Items)\n    ? detBody.Items\n    : Array.isArray(detBody)\n      ? detBody\n      : [];\n  /** @type {Record<string, any> | null} */\n  const detailItem = detStatus === 200 && detItems.length > 0 ? detItems[0] : null;\n\n  if (detStatus === 404 || detStatus === 400 || (detStatus === 200 && !detailItem)) {\n    return [\n      {\n        json: {\n          metadataReady: true,\n          itemMissing: true,\n          attempt,\n          maxAttempts,\n          waitReason: 'Item not found on Jellyfin.',\n          detStatus,\n          detailItem: null,\n        },\n      },\n    ];\n  }\n\n  if (detStatus !== 200 || !detailItem) {\n    const metadataReady = reachedLimit;\n    const waitReason = reachedLimit\n      ? 'Max attempts reached after Jellyfin HTTP ' + detStatus + '.'\n      : 'Transient Jellyfin response (HTTP ' + detStatus + ').';\n    return [\n      {\n        json: {\n          metadataReady,\n          itemMissing: false,\n          attempt,\n          maxAttempts,\n          waitReason,\n          detStatus,\n          detailItem: null,\n        },\n      },\n    ];\n  }\n\n  const effectiveType = String(detailItem.Type || parsed.itemType || '').trim();\n  const itemPath = String(detailItem.Path || '').toLowerCase();\n  const isPodcastPath = /\\bpodcasts?\\b/i.test(itemPath);\n\n  if (effectiveType === 'Audio' && !isPodcastPath) {\n    return [\n      {\n        json: {\n          metadataReady: true,\n          itemMissing: false,\n          attempt,\n          maxAttempts,\n          waitReason: 'Non-podcast Audio skipped without waiting.',\n          detStatus,\n          detailItem,\n        },\n      },\n    ];\n  }\n\n  const hasPrimaryImage = Boolean(detailItem?.ImageTags?.Primary);\n  const hasSeriesPrimary = Boolean(detailItem?.SeriesPrimaryImageTag);\n  const hasAlbumPrimary = Boolean(detailItem?.AlbumPrimaryImageTag);\n  const hasOverview = Boolean(String(detailItem?.Overview || '').trim());\n  const hasYear = Boolean(detailItem?.ProductionYear);\n  const hasSeriesName = Boolean(String(detailItem?.SeriesName || '').trim());\n  const hasSeasonEp =\n    detailItem?.ParentIndexNumber !== undefined &&\n    detailItem?.ParentIndexNumber !== null &&\n    detailItem?.IndexNumber !== undefined &&\n    detailItem?.IndexNumber !== null;\n  const hasName = Boolean(String(detailItem?.Name || '').trim());\n\n  /** @type {string[]} */\n  const missing = [];\n  if (effectiveType === 'Movie') {\n    if (!hasPrimaryImage) missing.push('primary image');\n    if (!hasOverview) missing.push('overview');\n    if (!hasYear) missing.push('year');\n  } else if (effectiveType === 'Episode' && !isPodcastPath) {\n    if (!hasPrimaryImage) missing.push('primary image');\n    if (!hasOverview) missing.push('overview');\n    if (!hasSeriesName) missing.push('series name');\n    if (!hasSeasonEp) missing.push('season/episode number');\n    if (detailItem.SeriesId && !hasSeriesPrimary) missing.push('series primary image');\n  } else if (\n    (effectiveType === 'Episode' && isPodcastPath) ||\n    (effectiveType === 'Audio' && isPodcastPath) ||\n    effectiveType === 'AudioBook' ||\n    effectiveType === 'Book' ||\n    effectiveType === 'MusicAlbum'\n  ) {\n    if (!hasName) missing.push('title');\n    if (!hasPrimaryImage && !hasSeriesPrimary && !hasAlbumPrimary) {\n      missing.push('artwork');\n    }\n  }\n\n  let metadataReady = true;\n  let waitReason = '';\n  if (missing.length === 0) {\n    metadataReady = true;\n    waitReason = 'Metadata complete (attempt ' + attempt + '/' + maxAttempts + ').';\n  } else if (reachedLimit) {\n    metadataReady = true;\n    waitReason =\n      'Max attempts reached (' +\n      attempt +\n      '/' +\n      maxAttempts +\n      '); proceeding without: ' +\n      missing.join(', ') +\n      '.';\n  } else {\n    metadataReady = false;\n    waitReason =\n      'Waiting for: ' +\n      missing.join(', ') +\n      ' (attempt ' +\n      attempt +\n      '/' +\n      maxAttempts +\n      ').';\n  }\n\n  return [\n    {\n      json: {\n        metadataReady,\n        itemMissing: false,\n        attempt,\n        maxAttempts,\n        waitReason,\n        detStatus,\n        detailItem,\n      },\n    },\n  ];\n}\n\n// @ts-ignore Top-level return in n8n execution scope\nreturn main();"
+        },
         "id": "d5ce7db1-f882-4ca7-bcac-b67f28540a38",
         "name": "Check Metadata Readiness",
         "type": "n8n-nodes-base.code",
@@ -1033,20 +1036,9 @@
         "position": [
           1168,
           -16
-        ],
-        "parameters": {
-          "jsCode": "function main() {\n  const cfg = $('Configuration').first()?.json ?? {};\n  const parsed = $('Convert to JSON').first()?.json ?? {};\n  const detResp = $input.first()?.json ?? {};\n\n  let prevAttempt = 0;\n  try {\n    const waitItem = $('Wait For Metadata').item;\n    const n = Number(waitItem?.json?.attempt || 0);\n    if (Number.isFinite(n) && n > 0) prevAttempt = n;\n  } catch {\n    prevAttempt = 0;\n  }\n  const attempt = prevAttempt + 1;\n\n  const maxAttempts = Math.max(\n    1,\n    Math.min(20, Math.floor(Number(cfg.metadataMaxAttempts ?? 6) || 6))\n  );\n  const waitSeconds = Math.max(\n    5,\n    Math.min(300, Number(cfg.metadataWaitSeconds ?? 30) || 30)\n  );\n\n  const startedAtMs = Number(parsed.pollStartedAtMs || 0);\n  const elapsedMs = startedAtMs > 0 ? Math.max(0, Date.now() - startedAtMs) : 0;\n  const maxElapsedMs = Math.max(0, (maxAttempts - 1) * waitSeconds * 1000 - 2000);\n  const reachedLimit =\n    attempt >= maxAttempts ||\n    (maxAttempts > 1 && startedAtMs > 0 && elapsedMs >= maxElapsedMs);\n\n  const detStatus = Number(detResp.statusCode || 0);\n  const detBody = detResp.body !== undefined ? detResp.body : detResp;\n  /** @type {Array<Record<string, any>>} */\n  const detItems = Array.isArray(detBody?.Items)\n    ? detBody.Items\n    : Array.isArray(detBody)\n      ? detBody\n      : [];\n  /** @type {Record<string, any> | null} */\n  const detailItem = detStatus === 200 && detItems.length > 0 ? detItems[0] : null;\n\n  if (detStatus === 404 || detStatus === 400 || (detStatus === 200 && !detailItem)) {\n    return [\n      {\n        json: {\n          metadataReady: true,\n          itemMissing: true,\n          attempt,\n          maxAttempts,\n          waitReason: 'Item not found on Jellyfin.',\n          detStatus,\n          detailItem: null,\n        },\n      },\n    ];\n  }\n\n  if (detStatus !== 200 || !detailItem) {\n    const metadataReady = reachedLimit;\n    const waitReason = reachedLimit\n      ? 'Max attempts reached after Jellyfin HTTP ' + detStatus + '.'\n      : 'Transient Jellyfin response (HTTP ' + detStatus + ').';\n    return [\n      {\n        json: {\n          metadataReady,\n          itemMissing: false,\n          attempt,\n          maxAttempts,\n          waitReason,\n          detStatus,\n          detailItem: null,\n        },\n      },\n    ];\n  }\n\n  const effectiveType = String(detailItem.Type || parsed.itemType || '').trim();\n  const itemPath = String(detailItem.Path || '').toLowerCase();\n  const isPodcastPath = /\\bpodcasts?\\b/i.test(itemPath);\n\n  if (effectiveType === 'Audio' && !isPodcastPath) {\n    return [\n      {\n        json: {\n          metadataReady: true,\n          itemMissing: false,\n          attempt,\n          maxAttempts,\n          waitReason: 'Non-podcast Audio skipped without waiting.',\n          detStatus,\n          detailItem,\n        },\n      },\n    ];\n  }\n\n  const hasPrimaryImage = Boolean(detailItem?.ImageTags?.Primary);\n  const hasSeriesPrimary = Boolean(detailItem?.SeriesPrimaryImageTag);\n  const hasAlbumPrimary = Boolean(detailItem?.AlbumPrimaryImageTag);\n  const hasOverview = Boolean(String(detailItem?.Overview || '').trim());\n  const hasYear = Boolean(detailItem?.ProductionYear);\n  const hasSeriesName = Boolean(String(detailItem?.SeriesName || '').trim());\n  const hasSeasonEp =\n    detailItem?.ParentIndexNumber !== undefined &&\n    detailItem?.ParentIndexNumber !== null &&\n    detailItem?.IndexNumber !== undefined &&\n    detailItem?.IndexNumber !== null;\n  const hasName = Boolean(String(detailItem?.Name || '').trim());\n\n  /** @type {string[]} */\n  const missing = [];\n  if (effectiveType === 'Movie') {\n    if (!hasPrimaryImage) missing.push('primary image');\n    if (!hasOverview) missing.push('overview');\n    if (!hasYear) missing.push('year');\n  } else if (effectiveType === 'Episode' && !isPodcastPath) {\n    if (!hasPrimaryImage) missing.push('primary image');\n    if (!hasOverview) missing.push('overview');\n    if (!hasSeriesName) missing.push('series name');\n    if (!hasSeasonEp) missing.push('season/episode number');\n    if (detailItem.SeriesId && !hasSeriesPrimary) missing.push('series primary image');\n  } else if (\n    (effectiveType === 'Episode' && isPodcastPath) ||\n    (effectiveType === 'Audio' && isPodcastPath) ||\n    effectiveType === 'AudioBook' ||\n    effectiveType === 'Book' ||\n    effectiveType === 'MusicAlbum'\n  ) {\n    if (!hasName) missing.push('title');\n    if (!hasPrimaryImage && !hasSeriesPrimary && !hasAlbumPrimary) {\n      missing.push('artwork');\n    }\n  }\n\n  let metadataReady = true;\n  let waitReason = '';\n  if (missing.length === 0) {\n    metadataReady = true;\n    waitReason = 'Metadata complete (attempt ' + attempt + '/' + maxAttempts + ').';\n  } else if (reachedLimit) {\n    metadataReady = true;\n    waitReason =\n      'Max attempts reached (' +\n      attempt +\n      '/' +\n      maxAttempts +\n      '); proceeding without: ' +\n      missing.join(', ') +\n      '.';\n  } else {\n    metadataReady = false;\n    waitReason =\n      'Waiting for: ' +\n      missing.join(', ') +\n      ' (attempt ' +\n      attempt +\n      '/' +\n      maxAttempts +\n      ').';\n  }\n\n  return [\n    {\n      json: {\n        metadataReady,\n        itemMissing: false,\n        attempt,\n        maxAttempts,\n        waitReason,\n        detStatus,\n        detailItem,\n      },\n    },\n  ];\n}\n\n// @ts-ignore Top-level return in n8n execution scope\nreturn main();"
-        }
+        ]
       },
       {
-        "id": "1bb26f49-ef61-4135-8d9c-04dc83055804",
-        "name": "Metadata Ready?",
-        "type": "n8n-nodes-base.if",
-        "typeVersion": 2.4,
-        "position": [
-          1408,
-          -16
-        ],
         "parameters": {
           "conditions": {
             "combinator": "and",
@@ -1070,9 +1062,20 @@
             }
           },
           "options": {}
-        }
+        },
+        "id": "1bb26f49-ef61-4135-8d9c-04dc83055804",
+        "name": "Metadata Ready?",
+        "type": "n8n-nodes-base.if",
+        "typeVersion": 2.4,
+        "position": [
+          1408,
+          -16
+        ]
       },
       {
+        "parameters": {
+          "amount": "={{ Math.max(5, Math.min(300, Number($(\"Configuration\").first().json.metadataWaitSeconds ?? 30) || 30)) }}"
+        },
         "id": "321a1ff8-3d24-4715-883b-a79c377e3bf2",
         "name": "Wait For Metadata",
         "type": "n8n-nodes-base.wait",
@@ -1081,14 +1084,10 @@
           1168,
           224
         ],
-        "parameters": {
-          "amount": "={{ Math.max(5, Math.min(300, Number($(\"Configuration\").first().json.metadataWaitSeconds ?? 30) || 30)) }}",
-          "resume": "timeInterval",
-          "unit": "seconds"
-        },
         "webhookId": "7673d6a8-b393-4b2b-a914-5727bc6b1343"
       },
       {
+        "parameters": {},
         "id": "577ae943-b316-4c08-862e-bb9002e1739f",
         "name": "Lock Final Details",
         "type": "n8n-nodes-base.noOp",
@@ -1096,8 +1095,7 @@
         "position": [
           1648,
           -16
-        ],
-        "parameters": {}
+        ]
       }
     ],
     "connections": {
@@ -1276,20 +1274,20 @@
         "description": "Queries Jellyfin ancestors, classifies into 6 categories, builds rich embed linking to Jellyfin Web, and posts to Discord."
       }
     ],
-    "authors": "Chris Tayao (via MCP)",
-    "name": "Add metadata readiness polling loop",
-    "description": "Added bounded metadata readiness polling loop (metadataMaxAttempts=6, metadataWaitSeconds=30, wall-clock cap), Lock Final Details snapshot, detailItem-first field priority, and standard Jellyfin Web details URL.",
-    "autosaved": false,
-    "createdAt": "2026-12-29T20:03:11.470Z",
-    "updatedAt": "2026-12-29T20:03:20.307Z",
+    "authors": "Chris Tayao",
+    "name": "Version 79870eae",
+    "description": "",
+    "autosaved": true,
+    "createdAt": "2026-12-29T20:15:08.595Z",
+    "updatedAt": "2026-12-29T20:59:31.660Z",
     "workflowPublishHistory": [
       {
-        "id": 688,
+        "id": 690,
         "workflowId": "z5TK88tG5M2vhqSB",
-        "versionId": "3674ea46-bd41-437d-bbfe-baa66c667e65",
+        "versionId": "79870eae-add5-4b42-bfe1-b5eeffe6fc72",
         "event": "activated",
         "userId": "31577cf9-c53d-4d9d-a3be-a40f8759e408",
-        "createdAt": "2026-12-29T20:03:20.247Z"
+        "createdAt": "2026-12-29T20:59:31.437Z"
       }
     ]
   },
