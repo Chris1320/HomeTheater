@@ -2,8 +2,10 @@
 
 /**
  * @param {string} skipReason
+ * @param {number} [pollAttempts]
+ * @param {string} [metadataStatus]
  */
-function skipAnnounce(skipReason) {
+function skipAnnounce(skipReason, pollAttempts = 0, metadataStatus = '') {
   return [
     {
       json: {
@@ -14,6 +16,9 @@ function skipAnnounce(skipReason) {
         roleId: '',
         content: '',
         embed: null,
+        discordPayload: null,
+        pollAttempts,
+        metadataStatus,
       },
     },
   ];
@@ -36,6 +41,15 @@ function truncate(text, maxLen) {
  * @returns {string}
  */
 function formatRuntime(payload, detailItem) {
+  const detailTicks = Number(detailItem?.RunTimeTicks || 0);
+  if (Number.isFinite(detailTicks) && detailTicks > 0) {
+    const totalMins = Math.round(detailTicks / 600000000);
+    const hours = Math.floor(totalMins / 60);
+    const mins = totalMins % 60;
+    if (hours > 0 && mins > 0) return hours + 'h ' + mins + 'm';
+    if (hours > 0) return hours + 'h';
+    if (mins > 0) return mins + 'm';
+  }
   const raw = String(payload.RunTime || '').trim();
   const match = raw.match(/^(\d+):(\d+)(?::(\d+))?$/);
   if (match) {
@@ -45,9 +59,9 @@ function formatRuntime(payload, detailItem) {
     if (hours > 0) return hours + 'h';
     if (mins > 0) return mins + 'm';
   }
-  const ticks = Number(payload.RunTimeTicks || detailItem?.RunTimeTicks || 0);
-  if (Number.isFinite(ticks) && ticks > 0) {
-    const totalMins = Math.round(ticks / 600000000);
+  const payloadTicks = Number(payload.RunTimeTicks || 0);
+  if (Number.isFinite(payloadTicks) && payloadTicks > 0) {
+    const totalMins = Math.round(payloadTicks / 600000000);
     const hours = Math.floor(totalMins / 60);
     const mins = totalMins % 60;
     if (hours > 0 && mins > 0) return hours + 'h ' + mins + 'm';
@@ -70,8 +84,11 @@ function pad2(n) {
 function main() {
   const cfg = $('Configuration').first()?.json ?? {};
   const parsed = $('Convert to JSON').first()?.json ?? {};
-  const ancResp = $('Fetch Item Ancestors').first()?.json ?? {};
-  const detResp = $('Fetch Item Details').first()?.json ?? {};
+  const ancResp = $input.first()?.json ?? {};
+  const finalDetails = $('Lock Final Details').first()?.json ?? {};
+
+  const pollAttempts = Number(finalDetails.attempt || 1);
+  const metadataStatus = String(finalDetails.waitReason || '');
 
   const jellyfinUrl = String(cfg.jellyfinUrl || '').trim().replace(/\/+$/, '');
   const itemId = String(parsed.itemId || '').trim();
@@ -85,19 +102,14 @@ function main() {
   const ancestors =
     ancStatus === 200 && Array.isArray(ancBody) ? ancBody : [];
 
-  const detStatus = Number(detResp.statusCode || 0);
-  const detBody = detResp.body !== undefined ? detResp.body : detResp;
-  /** @type {Array<Record<string, any>>} */
-  const detItems = Array.isArray(detBody?.Items)
-    ? detBody.Items
-    : Array.isArray(detBody)
-      ? detBody
-      : [];
   /** @type {Record<string, any> | null} */
-  const detailItem = detStatus === 200 && detItems.length > 0 ? detItems[0] : null;
+  const detailItem =
+    finalDetails.detailItem && typeof finalDetails.detailItem === 'object'
+      ? finalDetails.detailItem
+      : null;
 
-  if (ancestors.length === 0 && !detailItem) {
-    return skipAnnounce('Item not verified on Jellyfin.');
+  if (finalDetails.itemMissing || (ancestors.length === 0 && !detailItem)) {
+    return skipAnnounce('Item not verified on Jellyfin.', pollAttempts, metadataStatus);
   }
 
   const collectionFolder =
@@ -120,7 +132,7 @@ function main() {
 
   if (/\banime\b/i.test(matchTarget)) {
     if (itemType !== 'Movie' && itemType !== 'Episode') {
-      return skipAnnounce('Skipped non-video Anime itemType: ' + itemType);
+      return skipAnnounce('Skipped non-video Anime itemType: ' + itemType, pollAttempts, metadataStatus);
     }
     category = 'anime';
     noun = itemType === 'Movie' ? 'anime movie' : 'anime episode';
@@ -129,7 +141,7 @@ function main() {
     color = 15485081;
   } else if (/\bpodcasts?\b/i.test(matchTarget)) {
     if (itemType !== 'Episode' && itemType !== 'Audio' && itemType !== 'AudioBook') {
-      return skipAnnounce('Skipped Podcast itemType: ' + itemType);
+      return skipAnnounce('Skipped Podcast itemType: ' + itemType, pollAttempts, metadataStatus);
     }
     category = 'podcasts';
     noun = 'podcast episode';
@@ -143,7 +155,7 @@ function main() {
     itemType === 'AudioBook'
   ) {
     if (itemType !== 'Book' && itemType !== 'AudioBook') {
-      return skipAnnounce('Skipped Books itemType: ' + itemType);
+      return skipAnnounce('Skipped Books itemType: ' + itemType, pollAttempts, metadataStatus);
     }
     category = 'books';
     noun = itemType === 'AudioBook' ? 'audiobook' : 'book';
@@ -156,7 +168,7 @@ function main() {
     itemType === 'MusicAlbum'
   ) {
     if (itemType !== 'MusicAlbum') {
-      return skipAnnounce('Skipped individual Music itemType: ' + itemType);
+      return skipAnnounce('Skipped individual Music itemType: ' + itemType, pollAttempts, metadataStatus);
     }
     category = 'music';
     noun = 'album';
@@ -176,28 +188,28 @@ function main() {
     roleId = String(cfg.tvShowsRoleId || '');
     color = 3900150;
   } else {
-    return skipAnnounce('Unmatched category for itemType: ' + itemType);
+    return skipAnnounce('Unmatched category for itemType: ' + itemType, pollAttempts, metadataStatus);
   }
 
   if (!channelId || !roleId) {
-    return skipAnnounce('Missing channelId or roleId for category: ' + category);
+    return skipAnnounce('Missing channelId or roleId for category: ' + category, pollAttempts, metadataStatus);
   }
 
   const serverName = String(payload.ServerName || 'Thirio').trim() || 'Thirio';
-  const itemName = String(payload.Name || detailItem?.Name || 'Untitled').trim();
-  const year = payload.Year || detailItem?.ProductionYear || '';
+  const itemName = String(detailItem?.Name || payload.Name || 'Untitled').trim();
+  const year = detailItem?.ProductionYear || payload.Year || '';
   const yearSuffix = year ? ' (' + String(year) + ')' : '';
   const seriesName = String(
-    payload.SeriesName || detailItem?.SeriesName || seriesAncestor?.Name || ''
+    detailItem?.SeriesName || seriesAncestor?.Name || payload.SeriesName || ''
   ).trim();
   const artist = String(
-    payload.AlbumArtist ||
-      detailItem?.AlbumArtist ||
+    detailItem?.AlbumArtist ||
       (Array.isArray(detailItem?.Artists) ? detailItem.Artists[0] : '') ||
+      payload.AlbumArtist ||
       ''
   ).trim();
   const albumName = String(
-    payload.Album || detailItem?.Album || albumAncestor?.Name || ''
+    detailItem?.Album || albumAncestor?.Name || payload.Album || ''
   ).trim();
 
   let title = itemName + yearSuffix;
@@ -206,9 +218,9 @@ function main() {
     title = showName ? showName + ' - ' + itemName : itemName;
   } else if (itemType === 'Episode') {
     const seasonPad = pad2(
-      payload.SeasonNumber ?? detailItem?.ParentIndexNumber
+      detailItem?.ParentIndexNumber ?? payload.SeasonNumber
     );
-    const epPad = pad2(payload.EpisodeNumber ?? detailItem?.IndexNumber);
+    const epPad = pad2(detailItem?.IndexNumber ?? payload.EpisodeNumber);
     const code = seasonPad && epPad ? 'S' + seasonPad + 'E' + epPad : '';
     const parts = [seriesName, code, itemName].filter(Boolean);
     title = parts.join(' - ') || itemName;
@@ -217,7 +229,7 @@ function main() {
   }
 
   const content = '<@&' + roleId + '> New ' + noun + ' added to **' + serverName + '**!';
-  const overview = truncate(payload.Overview || detailItem?.Overview || '', 350);
+  const overview = truncate(detailItem?.Overview || payload.Overview || '', 350);
   const runtime = formatRuntime(payload, detailItem);
   const videoTitle = String(payload.Video_0_Title || '').trim();
   const audioTitle = String(payload.Audio_0_Title || '').trim();
@@ -225,10 +237,10 @@ function main() {
 
   /** @type {string[]} */
   let genreList = [];
-  if (typeof payload.Genres === 'string' && payload.Genres.trim()) {
-    genreList = payload.Genres.split(',').map((g) => g.trim()).filter(Boolean);
-  } else if (Array.isArray(detailItem?.Genres)) {
+  if (Array.isArray(detailItem?.Genres) && detailItem.Genres.length > 0) {
     genreList = detailItem.Genres.map((/** @type {any} */ g) => String(g || '').trim()).filter(Boolean);
+  } else if (typeof payload.Genres === 'string' && payload.Genres.trim()) {
+    genreList = payload.Genres.split(',').map((g) => g.trim()).filter(Boolean);
   }
   const genresText = genreList.slice(0, 4).join(', ');
 
@@ -239,6 +251,9 @@ function main() {
   if (genresText) fields.push({ name: 'Genres', value: genresText, inline: true });
   if (libraryName) fields.push({ name: 'Library', value: libraryName, inline: true });
 
+  const rawTs = payload.UtcTimestamp ? new Date(String(payload.UtcTimestamp)) : new Date();
+  const timestamp = isNaN(rawTs.getTime()) ? new Date().toISOString() : rawTs.toISOString();
+
   /** @type {Record<string, any>} */
   const embed = {
     title: truncate(title, 250),
@@ -246,7 +261,7 @@ function main() {
     footer: {
       text: serverName + (libraryName ? ' | ' + libraryName : ''),
     },
-    timestamp: String(payload.UtcTimestamp || new Date().toISOString()),
+    timestamp,
   };
   if (jellyfinUrl) {
     embed.url = jellyfinUrl + '/web/#/details?id=' + encodeURIComponent(itemId);
@@ -297,6 +312,14 @@ function main() {
     }
   }
 
+  const discordPayload = {
+    content,
+    embeds: [embed],
+    allowed_mentions: {
+      roles: [roleId],
+    },
+  };
+
   return [
     {
       json: {
@@ -307,6 +330,9 @@ function main() {
         roleId,
         content,
         embed,
+        discordPayload,
+        pollAttempts,
+        metadataStatus,
       },
     },
   ];
