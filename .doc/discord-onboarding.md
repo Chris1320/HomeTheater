@@ -33,13 +33,14 @@ flowchart TD
 
 ## Workflows and webhook endpoints
 
-All four workflows live in n8n under project `Chris Tayao <me@chrisfromnowhere.me>` in folder `HomeTheater`, tagged `space > personal` and `status > wip`.
+All five workflows live in n8n under project `Chris Tayao <me@chrisfromnowhere.me>` in folder `HomeTheater`, tagged `space > personal` and `status > wip`.
 
 | Workflow | n8n ID | Local file | Purpose |
 | --- | --- | --- | --- |
 | `HomeTheater - Registration Portal` | `2LR4BbMET4d5Kivg` | [HomeTheater - Registration Portal.json](../.scripts/n8n/workflows/HomeTheater%20-%20Registration%20Portal.json) | Serves the onboarding HTML page, runs Discord OAuth2 verification, encrypts passwords, saves pending rows, and notifies `#logs`. |
 | `HomeTheater - Mod Approval Dashboard` | `VMNzMrCAclCdImWP` | [HomeTheater - Mod Approval Dashboard.json](../.scripts/n8n/workflows/HomeTheater%20-%20Mod%20Approval%20Dashboard.json) | Serves the Basic Auth review UI, creates Jellyfin users with policies, assigns `Watcher`, wipes passwords, and posts to `#welcome` and `#logs`. |
 | `HomeTheater - Member Reconciliation` | `Hd9G995bl5Ml3Buo` | [HomeTheater - Member Reconciliation.json](../.scripts/n8n/workflows/HomeTheater%20-%20Member%20Reconciliation.json) | Runs every 15 minutes (and manually) to sync `HomeTheater - Member Links` with Discord membership/`Watcher` and Jellyfin user state/sessions. |
+| `HomeTheater - Announce New Media to Discord` | `z5TK88tG5M2vhqSB` | [HomeTheater - Announce New Media to Discord.json](../.scripts/n8n/workflows/HomeTheater%20-%20Announce%20New%20Media%20to%20Discord.json) | Receives Jellyfin `ItemAdded` webhooks, verifies library/path via Jellyfin API, and posts role-mention embeds to the 6 category channels. |
 | `HomeTheater - Error Notifier` | `lsnj13ecrmOi5Mgx` | [HomeTheater - Error Notifier.json](../.scripts/n8n/workflows/HomeTheater%20-%20Error%20Notifier.json) | Catches unhandled production errors via `errorWorkflow` and posts embeds to `behind-the-scenes > #server-updates`. Reads its Discord webhook URL from `[Personal] HomeTheater Secrets`. |
 
 ### Default UUID webhook paths
@@ -58,6 +59,7 @@ Do not replace webhook paths with custom slugs. Each webhook node uses its defau
 | Mod Approval Dashboard | `POST Review Decision` | `POST` | Mod session token | `/webhook/3d38a0e4-1ecc-47ba-babb-627ebec72ee7` |
 | Mod Approval Dashboard | `POST Member Links Data` | `POST` | Mod session token | `/webhook/5e9b2d41-6a7c-4f18-9d03-2c8e4a17b5f9` |
 | Mod Approval Dashboard | `POST Manage Member Link` | `POST` | Mod session token | `/webhook/8a3d6f20-4c1b-4e92-b7a5-1d9e3c68f2a4` |
+| Announce New Media | `Webhook` | `POST` | `ServerId` + Jellyfin API check | `/webhook/2ee3314b-a950-4fec-b96e-46404f47cf4a` |
 
 Post the `GET Registration Portal` URL in `Resources > #verify`.
 
@@ -115,6 +117,21 @@ Stores the live 1:1 connection between Discord accounts and Jellyfin accounts. N
 - **Restored or renamed:** If a previously `disabled` link has both `Watcher` and an enabled Jellyfin account again, sets `status` back to `active`, restores Seerr `defaultPermissions` when the user's Seerr permissions are `0`, and logs `Member Link Restored`. Quietly refreshes cached usernames/display names without logging.
 - **Protected and admin accounts:** Rows with `protected: true` or Jellyfin `Policy.IsAdministrator: true` are never disabled, stripped of `Watcher`, or unlinked. Seerr accounts with `id === 1` or `(permissions & 2) !== 0` are never stripped or deleted.
 - **Safe API abort and Seerr fallback:** If Jellyfin `/Users` returns non-200/non-array, or Discord guild members returns non-200/non-array/empty, the workflow throws an error instead of touching any accounts, triggering `HomeTheater - Error Notifier` (`#server-updates`). Enabling **Server Members Intent** in **Discord Developer Portal > Bot** is required for this workflow. Seerr calls run best-effort (`onError: continueRegularOutput`) and no-op if `seerr_api_key` is unset or Seerr is unreachable.
+
+## New media announcements
+
+`HomeTheater - Announce New Media to Discord` (`z5TK88tG5M2vhqSB`) receives `ItemAdded` payloads from Jellyfin's Webhook plugin (Generic destination, `Content-Type: text/plain; charset=utf-8` JSON string or parsed JSON object). It verifies `NotificationType === "ItemAdded"` and `ServerId`, skips `Series`, `Season`, `MusicArtist`, and other container types immediately, then queries Jellyfin `GET /Items/{id}/Ancestors` and `GET /Items?ids={id}&fields=Path,Overview,Genres,ProviderIds` using `[Personal] Thirio Jellyfin Header Auth` so spoofed IDs are dropped and libraries are classified accurately.
+
+| Category | Discord channel | Self-assigned role ID | Allowed `ItemType` values |
+| --- | --- | --- | --- |
+| Anime | `#anime` (`916952927682301972`) | `1586043024780165281` | `Movie`, `Episode` |
+| Movies | `#movies` (`916956975215038494`) | `1586043541426278510` | `Movie` |
+| TV Shows | `#tv-shows` (`916958228502417448`) | `1586043723723309188` | `Episode` |
+| Books | `#books` (`1141008816549408798`) | `1586043872570515486` | `Book`, `AudioBook` |
+| Music | `#music` (`985909880282026054`) | `1586043956255527053` | `MusicAlbum` (skips individual `Audio` tracks) |
+| Podcasts | `#podcasts` (`985909816377618452`) | `1586044049167491263` | `Episode`, `Audio`, `AudioBook` |
+
+Role pings (`<@&roleId>`) are placed in the Discord message `content` field outside the embed so Discord triggers notifications. Embeds include the direct Jellyfin details link, truncated overview, runtime/quality/genres/library fields, and primary artwork only when Jellyfin confirms an image tag exists. Grant the `[Personal] HomeTheater` bot **View Channel**, **Send Messages**, and **Embed Links** on all six channels, point the Jellyfin Webhook plugin's `Item Added` Generic destination to the workflow's production `Webhook` URL, and publish the workflow.
 
 ## Security model
 
