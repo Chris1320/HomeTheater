@@ -3,12 +3,12 @@
   "name": "HomeTheater - Error Notifier",
   "description": "Error handler for Thirio Home Theater workflows that posts formatted failure alerts to behind-the-scenes > #server-updates via Discord webhook.",
   "active": true,
-  "activeVersionId": "db183663-0b02-4b8a-a9a1-14e262767250",
+  "activeVersionId": "c8896309-f665-420c-ba58-0a28ba24aa4d",
   "createdAt": "2026-12-25T19:29:12.336Z",
-  "updatedAt": "2026-12-28T11:16:07.502Z",
+  "updatedAt": "2026-12-29T07:54:14.945Z",
   "isArchived": false,
-  "versionId": "db183663-0b02-4b8a-a9a1-14e262767250",
-  "versionCounter": 9,
+  "versionId": "c8896309-f665-420c-ba58-0a28ba24aa4d",
+  "versionCounter": 12,
   "sourceWorkflowId": null,
   "triggerCount": 0,
   "nodes": [
@@ -139,6 +139,7 @@
       ]
     },
     {
+      "parameters": {},
       "id": "ba6ba7bd-848a-4c92-a901-c80fb64d9576",
       "name": "Secrets (Global Constants)",
       "type": "n8n-nodes-globals.globalConstants",
@@ -147,14 +148,13 @@
         640,
         288
       ],
-      "parameters": {},
+      "executeOnce": true,
       "credentials": {
         "globalConstantsApi": {
           "id": "QOV70o33lYjgvjiO",
           "name": "[Personal] HomeTheater Secrets"
         }
-      },
-      "executeOnce": true
+      }
     }
   ],
   "connections": {
@@ -248,10 +248,10 @@
       "updatedAt": "2026-07-05T09:17:37.110Z"
     },
     {
-      "id": "NLOXJYm2cXpkM8kQ",
-      "name": "status > wip",
-      "createdAt": "2026-07-05T09:18:05.655Z",
-      "updatedAt": "2026-07-05T09:18:05.655Z"
+      "id": "tXvu2gdrCEV8wMb1",
+      "name": "status > working",
+      "createdAt": "2026-07-05T13:16:59.714Z",
+      "updatedAt": "2026-07-05T13:16:59.714Z"
     }
   ],
   "shared": [
@@ -275,7 +275,7 @@
     }
   ],
   "activeVersion": {
-    "versionId": "db183663-0b02-4b8a-a9a1-14e262767250",
+    "versionId": "c8896309-f665-420c-ba58-0a28ba24aa4d",
     "workflowId": "lsnj13ecrmOi5Mgx",
     "nodes": [
       {
@@ -494,20 +494,20 @@
         "description": "Loads webhook config, formats the failure embed, and posts it to #server-updates."
       }
     ],
-    "authors": "Chris Tayao (via MCP)",
-    "name": "Move webhook URL to Secrets",
-    "description": "Publish scrubbed Error Notifier reading discord_error_webhook_url and n8n_base_url from [Personal] HomeTheater Secrets.",
+    "authors": "Chris Tayao",
+    "name": "Version c8896309",
+    "description": "",
     "autosaved": false,
-    "createdAt": "2026-12-28T11:16:07.505Z",
-    "updatedAt": "2026-12-28T11:16:16.602Z",
+    "createdAt": "2026-12-29T07:53:14.993Z",
+    "updatedAt": "2026-12-29T07:53:47.601Z",
     "workflowPublishHistory": [
       {
-        "id": 663,
+        "id": 669,
         "workflowId": "lsnj13ecrmOi5Mgx",
-        "versionId": "db183663-0b02-4b8a-a9a1-14e262767250",
+        "versionId": "c8896309-f665-420c-ba58-0a28ba24aa4d",
         "event": "activated",
         "userId": "31577cf9-c53d-4d9d-a3be-a40f8759e408",
-        "createdAt": "2026-12-28T11:16:16.468Z"
+        "createdAt": "2026-12-29T07:53:47.508Z"
       }
     ]
   },
