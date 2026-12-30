@@ -8,30 +8,68 @@ we'll save storage space if WAV files are converted to FLAC.
 WARNING: THIS SCRIPT REMOVES THE SOURCE (.WAV) FILE.
 """
 
-import os
+import argparse
+from pathlib import Path
+import subprocess
 import sys
 
-FROM_FORMAT: str = ".wav"
-TO_FORMAT: str = ".flac"
+FROM_FORMAT = ".wav"
+TO_FORMAT = ".flac"
 
 
-def main() -> int:
-    """
-    The main function.
+def main(target: Path) -> int:
+    print(
+        f"Converting all {FROM_FORMAT.lstrip('.').upper()} files in {target} to {TO_FORMAT.lstrip('.').upper()}..."
+    )
+    for src in sorted(target.rglob("*")):
+        if not (src.is_file() and src.suffix.lower() == FROM_FORMAT):
+            continue
 
-    :return int: The exit code.
-    """
+        print(f"Converting: {src.name} -> {src.with_suffix(TO_FORMAT).name}")
+        dst = src.with_suffix(TO_FORMAT)
+        cmd = [
+            "ffmpeg",
+            "-n",
+            "-i",
+            str(src),
+            "-map_metadata",
+            "0",
+            "-c:a",
+            "flac",
+            str(dst),
+        ]
 
-    for filename in os.listdir():
-        if filename.lower().endswith(FROM_FORMAT):
-            output_filename: str = filename[::-1].partition(".")[2][::-1] + TO_FORMAT
-            if os.system(f'ffmpeg -i "{filename}" "{output_filename}"') != 0:
-                return 1
+        result = subprocess.run(
+            cmd, check=False, stdout=subprocess.PIPE, stderr=subprocess.PIPE
+        )
+        if result.returncode != 0:
+            print(f"Failed to convert: {src.name}", file=sys.stderr)
+            return result.returncode
 
-            os.remove(filename)
+        if dst.exists() and dst.stat().st_size > 0:
+            src.unlink()
+
+        else:
+            print(
+                f"Output missing or empty, keeping source: {src.name}", file=sys.stderr
+            )
+            return 1
 
     return 0
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    parser = argparse.ArgumentParser(
+        description="Convert .wav files to .flac using ffmpeg."
+    )
+    _ = parser.add_argument(
+        "target", help="The target directory containing .wav files to convert."
+    )
+
+    args = parser.parse_args()
+    target_path = Path(args.target).absolute()
+    if not target_path.is_dir():
+        print(f"Target is not a directory: {target_path}", file=sys.stderr)
+        sys.exit(1)
+
+    sys.exit(main(target_path))
