@@ -3,12 +3,12 @@
   "name": "HomeTheater - Registration Portal",
   "description": "Discord OAuth2 registration portal for Thirio Home Theater that verifies membership, validates passwords, encrypts them with AES-256-GCM, and notifies mods in #logs.",
   "active": true,
-  "activeVersionId": "ceec71d7-fd8a-4606-82e1-0b5f04f36702",
+  "activeVersionId": "9531e75a-e111-4477-8f77-a37adb02cd2d",
   "createdAt": "2026-12-25T17:09:06.168Z",
-  "updatedAt": "2026-12-28T11:16:10.302Z",
+  "updatedAt": "2026-12-29T08:02:05.236Z",
   "isArchived": false,
-  "versionId": "ceec71d7-fd8a-4606-82e1-0b5f04f36702",
-  "versionCounter": 27,
+  "versionId": "9531e75a-e111-4477-8f77-a37adb02cd2d",
+  "versionCounter": 30,
   "sourceWorkflowId": null,
   "triggerCount": 5,
   "nodes": [
@@ -673,6 +673,7 @@
         3536,
         816
       ],
+      "retryOnFail": true,
       "credentials": {
         "httpHeaderAuth": {
           "id": "slUlO8HrzUC6lWYV",
@@ -1108,7 +1109,7 @@
     {
       "parameters": {
         "content": "## Thirio Home Theater - Registration Portal Setup\n\n1. **Discord Developer Portal**: Add the OAuth2 Redirect URI from the `GET OAuth Callback` node (and the `/webhook-test/` variant if testing).\n2. **Configuration node**: Set `discordClientId`, `discordGuildId`, `watcherRoleId`, `logsChannelId`, `jellyfinUrl`, `minPwLength`, and `requireSpecialChar`.\n3. **Secrets (Global Constants)**: Store `encryption_key`, `discord_client_secret`, `n8n_base_url`, and `mod_dashboard_url` in `[Personal] HomeTheater Secrets`.\n4. **Jellyfin API**: Use `[Personal] Thirio Jellyfin Header Auth` (`httpHeaderAuth`).\n5. **Discord Bot**: Use `[Personal] HomeTheater` (`discordBotApi`) with `Manage Roles`, `View Channels`, `Send Messages`, and `Embed Links`, dragged above `Watcher`.\n6. **Publish** and post the `GET Registration Portal` webhook URL in `Resources > #verify`.",
-        "height": 224,
+        "height": 336,
         "width": 640,
         "color": 4
       },
@@ -1325,7 +1326,8 @@
       "position": [
         2080,
         2416
-      ]
+      ],
+      "retryOnFail": true
     },
     {
       "parameters": {
@@ -2307,10 +2309,10 @@
       "updatedAt": "2026-07-05T09:17:37.110Z"
     },
     {
-      "id": "NLOXJYm2cXpkM8kQ",
-      "name": "status > wip",
-      "createdAt": "2026-07-05T09:18:05.655Z",
-      "updatedAt": "2026-07-05T09:18:05.655Z"
+      "id": "tXvu2gdrCEV8wMb1",
+      "name": "status > working",
+      "createdAt": "2026-07-05T13:16:59.714Z",
+      "updatedAt": "2026-07-05T13:16:59.714Z"
     }
   ],
   "shared": [
@@ -2334,7 +2336,7 @@
     }
   ],
   "activeVersion": {
-    "versionId": "ceec71d7-fd8a-4606-82e1-0b5f04f36702",
+    "versionId": "9531e75a-e111-4477-8f77-a37adb02cd2d",
     "workflowId": "2LR4BbMET4d5Kivg",
     "nodes": [
       {
@@ -2998,6 +3000,7 @@
           3536,
           816
         ],
+        "retryOnFail": true,
         "credentials": {
           "httpHeaderAuth": {
             "id": "slUlO8HrzUC6lWYV",
@@ -3433,7 +3436,7 @@
       {
         "parameters": {
           "content": "## Thirio Home Theater - Registration Portal Setup\n\n1. **Discord Developer Portal**: Add the OAuth2 Redirect URI from the `GET OAuth Callback` node (and the `/webhook-test/` variant if testing).\n2. **Configuration node**: Set `discordClientId`, `discordGuildId`, `watcherRoleId`, `logsChannelId`, `jellyfinUrl`, `minPwLength`, and `requireSpecialChar`.\n3. **Secrets (Global Constants)**: Store `encryption_key`, `discord_client_secret`, `n8n_base_url`, and `mod_dashboard_url` in `[Personal] HomeTheater Secrets`.\n4. **Jellyfin API**: Use `[Personal] Thirio Jellyfin Header Auth` (`httpHeaderAuth`).\n5. **Discord Bot**: Use `[Personal] HomeTheater` (`discordBotApi`) with `Manage Roles`, `View Channels`, `Send Messages`, and `Embed Links`, dragged above `Watcher`.\n6. **Publish** and post the `GET Registration Portal` webhook URL in `Resources > #verify`.",
-          "height": 224,
+          "height": 336,
           "width": 640,
           "color": 4
         },
@@ -3650,7 +3653,8 @@
         "position": [
           2080,
           2416
-        ]
+        ],
+        "retryOnFail": true
       },
       {
         "parameters": {
@@ -4610,20 +4614,20 @@
         "description": "Verifies existing Watcher Jellyfin credentials, enforces 1:1 linking, logs out temp session, and logs to #logs."
       }
     ],
-    "authors": "Chris Tayao (via MCP)",
-    "name": "Move webhook URLs to Secrets",
-    "description": "Publish scrubbed Registration Portal reading n8n_base_url and mod_dashboard_url from [Personal] HomeTheater Secrets.",
-    "autosaved": false,
-    "createdAt": "2026-12-28T11:16:10.307Z",
-    "updatedAt": "2026-12-28T11:16:18.515Z",
+    "authors": "Chris Tayao",
+    "name": "Version 9531e75a",
+    "description": "",
+    "autosaved": true,
+    "createdAt": "2026-12-29T08:00:14.484Z",
+    "updatedAt": "2026-12-29T08:00:59.258Z",
     "workflowPublishHistory": [
       {
-        "id": 665,
+        "id": 671,
         "workflowId": "2LR4BbMET4d5Kivg",
-        "versionId": "ceec71d7-fd8a-4606-82e1-0b5f04f36702",
+        "versionId": "9531e75a-e111-4477-8f77-a37adb02cd2d",
         "event": "activated",
         "userId": "31577cf9-c53d-4d9d-a3be-a40f8759e408",
-        "createdAt": "2026-12-28T11:16:18.437Z"
+        "createdAt": "2026-12-29T08:00:59.118Z"
       }
     ]
   },

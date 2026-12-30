@@ -1,0 +1,1301 @@
+{
+  "id": "z5TK88tG5M2vhqSB",
+  "name": "HomeTheater - Announce New Media to Discord",
+  "description": "Receives Jellyfin ItemAdded webhooks, classifies media by Jellyfin library/path, and posts role-mention embeds to category Discord channels.",
+  "active": true,
+  "activeVersionId": "79870eae-add5-4b42-bfe1-b5eeffe6fc72",
+  "createdAt": "2026-12-29T15:55:00.078Z",
+  "updatedAt": "2026-12-29T20:15:53.992Z",
+  "isArchived": false,
+  "versionId": "79870eae-add5-4b42-bfe1-b5eeffe6fc72",
+  "versionCounter": 45,
+  "sourceWorkflowId": null,
+  "triggerCount": 1,
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "2ee3314b-a950-4fec-b96e-46404f47cf4a",
+        "options": {}
+      },
+      "id": "87c83088-5962-474b-92be-e2d3da3aef8e",
+      "name": "Webhook",
+      "webhookId": "2ee3314b-a950-4fec-b96e-46404f47cf4a",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.3,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "/**\n * @param {string} skipReason\n */\nfunction skip(skipReason) {\n  return [\n    {\n      json: {\n        shouldLookup: false,\n        skipReason,\n        itemId: '',\n        itemType: '',\n        pollStartedAtMs: 0,\n        payload: {},\n      },\n    },\n  ];\n}\n\nfunction main() {\n  const cfg = $('Configuration').first()?.json ?? {};\n  const rawBody = $('Webhook').first()?.json?.body;\n\n  /** @type {Record<string, any>} */\n  let payload = {};\n  if (typeof rawBody === 'string') {\n    try {\n      const parsed = JSON.parse(rawBody);\n      if (parsed && typeof parsed === 'object') {\n        payload = parsed;\n      } else {\n        return skip('Webhook body JSON is not an object.');\n      }\n    } catch {\n      return skip('Invalid JSON in webhook body.');\n    }\n  } else if (rawBody && typeof rawBody === 'object') {\n    payload = rawBody;\n  } else {\n    return skip('Empty webhook body.');\n  }\n\n  const notificationType = String(payload.NotificationType || '').trim();\n  if (notificationType && notificationType !== 'ItemAdded') {\n    return skip('Ignored NotificationType: ' + notificationType);\n  }\n\n  const expectedServerId = String(cfg.jellyfinServerId || '').trim().toLowerCase();\n  const actualServerId = String(payload.ServerId || '').trim().toLowerCase();\n  if (expectedServerId && actualServerId !== expectedServerId) {\n    return skip('ServerId mismatch.');\n  }\n\n  const itemId = String(payload.ItemId || '').trim();\n  if (!itemId || !/^[a-f0-9-]{8,64}$/i.test(itemId)) {\n    return skip('Missing or invalid ItemId.');\n  }\n\n  const itemType = String(payload.ItemType || '').trim();\n  const candidates = ['Movie', 'Episode', 'MusicAlbum', 'Book', 'AudioBook', 'Audio'];\n  if (!candidates.includes(itemType)) {\n    return skip('Ignored ItemType: ' + (itemType || 'unknown'));\n  }\n\n  return [\n    {\n      json: {\n        shouldLookup: true,\n        skipReason: '',\n        itemId,\n        itemType,\n        pollStartedAtMs: Date.now(),\n        payload,\n      },\n    },\n  ];\n}\n\n// @ts-ignore Top-level return in n8n execution scope\nreturn main();"
+      },
+      "id": "9c789d65-23b1-4363-980e-1245f2c9ec4a",
+      "name": "Convert to JSON",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        432,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "cfg-guild",
+              "name": "discordGuildId",
+              "type": "string",
+              "value": "916943004810498068"
+            },
+            {
+              "id": "cfg-server-id",
+              "name": "jellyfinServerId",
+              "type": "string",
+              "value": "599b273b74ea4a2dafa01ea96231b0d0"
+            },
+            {
+              "id": "cfg-jf-url",
+              "name": "jellyfinUrl",
+              "type": "string",
+              "value": "https://watch.cheeseless.party"
+            },
+            {
+              "id": "cfg-anime-ch",
+              "name": "animeChannelId",
+              "type": "string",
+              "value": "916952927682301972"
+            },
+            {
+              "id": "cfg-anime-role",
+              "name": "animeRoleId",
+              "type": "string",
+              "value": "1586043024780165281"
+            },
+            {
+              "id": "cfg-movies-ch",
+              "name": "moviesChannelId",
+              "type": "string",
+              "value": "916956975215038494"
+            },
+            {
+              "id": "cfg-movies-role",
+              "name": "moviesRoleId",
+              "type": "string",
+              "value": "1586043541426278510"
+            },
+            {
+              "id": "cfg-tv-ch",
+              "name": "tvShowsChannelId",
+              "type": "string",
+              "value": "916958228502417448"
+            },
+            {
+              "id": "cfg-tv-role",
+              "name": "tvShowsRoleId",
+              "type": "string",
+              "value": "1586043723723309188"
+            },
+            {
+              "id": "cfg-books-ch",
+              "name": "booksChannelId",
+              "type": "string",
+              "value": "1141008816549408798"
+            },
+            {
+              "id": "cfg-books-role",
+              "name": "booksRoleId",
+              "type": "string",
+              "value": "1586043872570515486"
+            },
+            {
+              "id": "cfg-music-ch",
+              "name": "musicChannelId",
+              "type": "string",
+              "value": "985909880282026054"
+            },
+            {
+              "id": "cfg-music-role",
+              "name": "musicRoleId",
+              "type": "string",
+              "value": "1586043956255527053"
+            },
+            {
+              "id": "cfg-pod-ch",
+              "name": "podcastsChannelId",
+              "type": "string",
+              "value": "985909816377618452"
+            },
+            {
+              "id": "cfg-pod-role",
+              "name": "podcastsRoleId",
+              "type": "string",
+              "value": "1586044049167491263"
+            },
+            {
+              "id": "cfg-meta-max-attempts",
+              "name": "metadataMaxAttempts",
+              "type": "number",
+              "value": 6
+            },
+            {
+              "id": "cfg-meta-wait-seconds",
+              "name": "metadataWaitSeconds",
+              "type": "number",
+              "value": 30
+            }
+          ]
+        },
+        "options": {
+          "dotNotation": false
+        }
+      },
+      "id": "2babd23f-359f-4b18-916c-9abbc71fca94",
+      "name": "Configuration",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.5,
+      "position": [
+        192,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 4
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.shouldLookup }}",
+              "operator": {
+                "operation": "true",
+                "singleValue": true,
+                "type": "boolean"
+              },
+              "rightValue": true,
+              "id": "494954aa-a210-4430-9e0a-14a0e931e701"
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "c888aca4-d730-4fdd-98e2-3622caa86da8",
+      "name": "Should Lookup Item?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.4,
+      "position": [
+        672,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "url": "={{ $(\"Configuration\").first().json.jellyfinUrl.replace(/\\/+$/, \"\") }}/Items/{{ $(\"Convert to JSON\").first().json.itemId }}/Ancestors",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true,
+              "responseFormat": "json"
+            }
+          },
+          "timeout": 15000
+        }
+      },
+      "id": "ce4fb43f-95a2-438c-aec8-f2641c910cd4",
+      "name": "Fetch Item Ancestors",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 1500,
+      "position": [
+        1888,
+        -16
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "slUlO8HrzUC6lWYV",
+          "name": "[Personal] Thirio Jellyfin Header Auth"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "url": "={{ $(\"Configuration\").first().json.jellyfinUrl.replace(/\\/+$/, \"\") }}/Items?ids={{ $(\"Convert to JSON\").first().json.itemId }}&fields=Path,Overview,Genres,ProviderIds",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true,
+              "responseFormat": "json"
+            }
+          },
+          "timeout": 15000
+        }
+      },
+      "id": "554e33f2-fe71-4ec3-a090-3ebf49a187cd",
+      "name": "Fetch Item Details",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 1500,
+      "position": [
+        928,
+        -16
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "slUlO8HrzUC6lWYV",
+          "name": "[Personal] Thirio Jellyfin Header Auth"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "/**\n * @param {string} skipReason\n * @param {number} [pollAttempts]\n * @param {string} [metadataStatus]\n */\nfunction skipAnnounce(skipReason, pollAttempts = 0, metadataStatus = '') {\n  return [\n    {\n      json: {\n        shouldAnnounce: false,\n        skipReason,\n        category: '',\n        channelId: '',\n        roleId: '',\n        content: '',\n        embed: null,\n        discordPayload: null,\n        pollAttempts,\n        metadataStatus,\n      },\n    },\n  ];\n}\n\n/**\n * @param {any} text\n * @param {number} maxLen\n * @returns {string}\n */\nfunction truncate(text, maxLen) {\n  const s = String(text || '').replace(/\\s+/g, ' ').trim();\n  if (!s) return '';\n  return s.length > maxLen ? s.slice(0, maxLen - 3).trimEnd() + '...' : s;\n}\n\n/**\n * @param {Record<string, any>} payload\n * @param {Record<string, any> | null} detailItem\n * @returns {string}\n */\nfunction formatRuntime(payload, detailItem) {\n  const detailTicks = Number(detailItem?.RunTimeTicks || 0);\n  if (Number.isFinite(detailTicks) && detailTicks > 0) {\n    const totalMins = Math.round(detailTicks / 600000000);\n    const hours = Math.floor(totalMins / 60);\n    const mins = totalMins % 60;\n    if (hours > 0 && mins > 0) return hours + 'h ' + mins + 'm';\n    if (hours > 0) return hours + 'h';\n    if (mins > 0) return mins + 'm';\n  }\n  const raw = String(payload.RunTime || '').trim();\n  const match = raw.match(/^(\\d+):(\\d+)(?::(\\d+))?$/);\n  if (match) {\n    const hours = Number(match[1]);\n    const mins = Number(match[2]);\n    if (hours > 0 && mins > 0) return hours + 'h ' + mins + 'm';\n    if (hours > 0) return hours + 'h';\n    if (mins > 0) return mins + 'm';\n  }\n  const payloadTicks = Number(payload.RunTimeTicks || 0);\n  if (Number.isFinite(payloadTicks) && payloadTicks > 0) {\n    const totalMins = Math.round(payloadTicks / 600000000);\n    const hours = Math.floor(totalMins / 60);\n    const mins = totalMins % 60;\n    if (hours > 0 && mins > 0) return hours + 'h ' + mins + 'm';\n    if (hours > 0) return hours + 'h';\n    if (mins > 0) return mins + 'm';\n  }\n  return '';\n}\n\n/**\n * @param {any} n\n * @returns {string}\n */\nfunction pad2(n) {\n  const num = Number(n);\n  if (!Number.isFinite(num) || num < 0) return '';\n  return String(Math.floor(num)).padStart(2, '0');\n}\n\nfunction main() {\n  const cfg = $('Configuration').first()?.json ?? {};\n  const parsed = $('Convert to JSON').first()?.json ?? {};\n  const ancResp = $input.first()?.json ?? {};\n  const finalDetails = $('Lock Final Details').first()?.json ?? {};\n\n  const pollAttempts = Number(finalDetails.attempt || 1);\n  const metadataStatus = String(finalDetails.waitReason || '');\n\n  const jellyfinUrl = String(cfg.jellyfinUrl || '').trim().replace(/\\/+$/, '');\n  const itemId = String(parsed.itemId || '').trim();\n  const itemType = String(parsed.itemType || '').trim();\n  /** @type {Record<string, any>} */\n  const payload = parsed.payload && typeof parsed.payload === 'object' ? parsed.payload : {};\n\n  const ancStatus = Number(ancResp.statusCode || 0);\n  const ancBody = ancResp.body !== undefined ? ancResp.body : ancResp;\n  /** @type {Array<Record<string, any>>} */\n  const ancestors =\n    ancStatus === 200 && Array.isArray(ancBody) ? ancBody : [];\n\n  /** @type {Record<string, any> | null} */\n  const detailItem =\n    finalDetails.detailItem && typeof finalDetails.detailItem === 'object'\n      ? finalDetails.detailItem\n      : null;\n\n  if (finalDetails.itemMissing || (ancestors.length === 0 && !detailItem)) {\n    return skipAnnounce('Item not verified on Jellyfin.', pollAttempts, metadataStatus);\n  }\n\n  const collectionFolder =\n    ancestors.find((a) => a && a.Type === 'CollectionFolder') ||\n    ancestors.find((a) => a && a.Type === 'Folder' && a.Name && a.Name !== 'Media Folders') ||\n    null;\n  const seriesAncestor = ancestors.find((a) => a && a.Type === 'Series') || null;\n  const albumAncestor = ancestors.find((a) => a && a.Type === 'MusicAlbum') || null;\n\n  const libraryName = String(collectionFolder?.Name || '').trim();\n  const collectionType = String(collectionFolder?.CollectionType || '').trim().toLowerCase();\n  const itemPath = String(detailItem?.Path || '').trim();\n  const matchTarget = (libraryName + ' ' + itemPath).toLowerCase();\n\n  let category = '';\n  let noun = '';\n  let channelId = '';\n  let roleId = '';\n  let color = 6514417;\n\n  if (/\\banime\\b/i.test(matchTarget)) {\n    if (itemType !== 'Movie' && itemType !== 'Episode') {\n      return skipAnnounce('Skipped non-video Anime itemType: ' + itemType, pollAttempts, metadataStatus);\n    }\n    category = 'anime';\n    noun = itemType === 'Movie' ? 'anime movie' : 'anime episode';\n    channelId = String(cfg.animeChannelId || '');\n    roleId = String(cfg.animeRoleId || '');\n    color = 15485081;\n  } else if (/\\bpodcasts?\\b/i.test(matchTarget)) {\n    if (itemType !== 'Episode' && itemType !== 'Audio' && itemType !== 'AudioBook') {\n      return skipAnnounce('Skipped Podcast itemType: ' + itemType, pollAttempts, metadataStatus);\n    }\n    category = 'podcasts';\n    noun = 'podcast episode';\n    channelId = String(cfg.podcastsChannelId || '');\n    roleId = String(cfg.podcastsRoleId || '');\n    color = 9133302;\n  } else if (\n    /\\b(books?|audiobooks?|comics?|manga)\\b/i.test(matchTarget) ||\n    collectionType === 'books' ||\n    itemType === 'Book' ||\n    itemType === 'AudioBook'\n  ) {\n    if (itemType !== 'Book' && itemType !== 'AudioBook') {\n      return skipAnnounce('Skipped Books itemType: ' + itemType, pollAttempts, metadataStatus);\n    }\n    category = 'books';\n    noun = itemType === 'AudioBook' ? 'audiobook' : 'book';\n    channelId = String(cfg.booksChannelId || '');\n    roleId = String(cfg.booksRoleId || '');\n    color = 16096779;\n  } else if (\n    /\\bmusic\\b/i.test(matchTarget) ||\n    collectionType === 'music' ||\n    itemType === 'MusicAlbum'\n  ) {\n    if (itemType !== 'MusicAlbum') {\n      return skipAnnounce('Skipped individual Music itemType: ' + itemType, pollAttempts, metadataStatus);\n    }\n    category = 'music';\n    noun = 'album';\n    channelId = String(cfg.musicChannelId || '');\n    roleId = String(cfg.musicRoleId || '');\n    color = 1096065;\n  } else if (itemType === 'Movie') {\n    category = 'movies';\n    noun = 'movie';\n    channelId = String(cfg.moviesChannelId || '');\n    roleId = String(cfg.moviesRoleId || '');\n    color = 6514417;\n  } else if (itemType === 'Episode') {\n    category = 'tv_shows';\n    noun = 'episode';\n    channelId = String(cfg.tvShowsChannelId || '');\n    roleId = String(cfg.tvShowsRoleId || '');\n    color = 3900150;\n  } else {\n    return skipAnnounce('Unmatched category for itemType: ' + itemType, pollAttempts, metadataStatus);\n  }\n\n  if (!channelId || !roleId) {\n    return skipAnnounce('Missing channelId or roleId for category: ' + category, pollAttempts, metadataStatus);\n  }\n\n  const serverName = String(payload.ServerName || 'Thirio').trim() || 'Thirio';\n  const itemName = String(detailItem?.Name || payload.Name || 'Untitled').trim();\n  const year = detailItem?.ProductionYear || payload.Year || '';\n  const yearSuffix = year ? ' (' + String(year) + ')' : '';\n  const seriesName = String(\n    detailItem?.SeriesName || seriesAncestor?.Name || payload.SeriesName || ''\n  ).trim();\n  const artist = String(\n    detailItem?.AlbumArtist ||\n      (Array.isArray(detailItem?.Artists) ? detailItem.Artists[0] : '') ||\n      payload.AlbumArtist ||\n      ''\n  ).trim();\n  const albumName = String(\n    detailItem?.Album || albumAncestor?.Name || payload.Album || ''\n  ).trim();\n\n  let title = itemName + yearSuffix;\n  if (category === 'podcasts') {\n    const showName = seriesName || albumName || artist;\n    title = showName ? showName + ' - ' + itemName : itemName;\n  } else if (itemType === 'Episode') {\n    const seasonPad = pad2(\n      detailItem?.ParentIndexNumber ?? payload.SeasonNumber\n    );\n    const epPad = pad2(detailItem?.IndexNumber ?? payload.EpisodeNumber);\n    const code = seasonPad && epPad ? 'S' + seasonPad + 'E' + epPad : '';\n    const parts = [seriesName, code, itemName].filter(Boolean);\n    title = parts.join(' - ') || itemName;\n  } else if (itemType === 'MusicAlbum' || itemType === 'Book' || itemType === 'AudioBook') {\n    title = (artist ? artist + ' - ' : '') + itemName + yearSuffix;\n  }\n\n  const content = '<@&' + roleId + '> New ' + noun + ' added to **' + serverName + '**!';\n  const overview = truncate(detailItem?.Overview || payload.Overview || '', 350);\n  const runtime = formatRuntime(payload, detailItem);\n  const videoTitle = String(payload.Video_0_Title || '').trim();\n  const audioTitle = String(payload.Audio_0_Title || '').trim();\n  const quality = [videoTitle, audioTitle].filter(Boolean).join(' | ');\n\n  /** @type {string[]} */\n  let genreList = [];\n  if (Array.isArray(detailItem?.Genres) && detailItem.Genres.length > 0) {\n    genreList = detailItem.Genres.map((/** @type {any} */ g) => String(g || '').trim()).filter(Boolean);\n  } else if (typeof payload.Genres === 'string' && payload.Genres.trim()) {\n    genreList = payload.Genres.split(',').map((g) => g.trim()).filter(Boolean);\n  }\n  const genresText = genreList.slice(0, 4).join(', ');\n\n  /** @type {Array<{ name: string, value: string, inline: boolean }>} */\n  const fields = [];\n  if (runtime) fields.push({ name: 'Runtime', value: runtime, inline: true });\n  if (quality) fields.push({ name: 'Quality', value: truncate(quality, 120), inline: true });\n  if (genresText) fields.push({ name: 'Genres', value: genresText, inline: true });\n  if (libraryName) fields.push({ name: 'Library', value: libraryName, inline: true });\n\n  const rawTs = payload.UtcTimestamp ? new Date(String(payload.UtcTimestamp)) : new Date();\n  const timestamp = isNaN(rawTs.getTime()) ? new Date().toISOString() : rawTs.toISOString();\n\n  /** @type {Record<string, any>} */\n  const embed = {\n    title: truncate(title, 250),\n    color,\n    footer: {\n      text: serverName + (libraryName ? ' | ' + libraryName : ''),\n    },\n    timestamp,\n  };\n  if (jellyfinUrl) {\n    embed.url = jellyfinUrl + '/web/#/details?id=' + encodeURIComponent(itemId);\n  }\n  if (overview) {\n    embed.description = overview;\n  }\n  if (fields.length > 0) {\n    embed.fields = fields;\n  }\n\n  const hasItemPrimary = Boolean(detailItem?.ImageTags?.Primary);\n  const seriesThumbId = String(\n    detailItem?.SeriesId || seriesAncestor?.Id || ''\n  ).trim();\n  const hasSeriesPrimary = Boolean(\n    detailItem?.SeriesPrimaryImageTag || seriesAncestor?.ImageTags?.Primary\n  );\n  const albumThumbId = String(\n    detailItem?.AlbumId || albumAncestor?.Id || ''\n  ).trim();\n  const hasAlbumPrimary = Boolean(detailItem?.AlbumPrimaryImageTag);\n\n  if (jellyfinUrl) {\n    if (itemType === 'Episode' && category !== 'podcasts') {\n      if (hasItemPrimary) {\n        embed.image = {\n          url: jellyfinUrl + '/Items/' + encodeURIComponent(itemId) + '/Images/Primary?maxWidth=800',\n        };\n      }\n      if (seriesThumbId && hasSeriesPrimary) {\n        embed.thumbnail = {\n          url: jellyfinUrl + '/Items/' + encodeURIComponent(seriesThumbId) + '/Images/Primary?maxWidth=300',\n        };\n      }\n    } else if (hasItemPrimary) {\n      embed.thumbnail = {\n        url: jellyfinUrl + '/Items/' + encodeURIComponent(itemId) + '/Images/Primary?maxWidth=300',\n      };\n    } else if (seriesThumbId && hasSeriesPrimary) {\n      embed.thumbnail = {\n        url: jellyfinUrl + '/Items/' + encodeURIComponent(seriesThumbId) + '/Images/Primary?maxWidth=300',\n      };\n    } else if (albumThumbId && hasAlbumPrimary) {\n      embed.thumbnail = {\n        url: jellyfinUrl + '/Items/' + encodeURIComponent(albumThumbId) + '/Images/Primary?maxWidth=300',\n      };\n    }\n  }\n\n  const discordPayload = {\n    content,\n    embeds: [embed],\n    allowed_mentions: {\n      roles: [roleId],\n    },\n  };\n\n  return [\n    {\n      json: {\n        shouldAnnounce: true,\n        skipReason: '',\n        category,\n        channelId,\n        roleId,\n        content,\n        embed,\n        discordPayload,\n        pollAttempts,\n        metadataStatus,\n      },\n    },\n  ];\n}\n\n// @ts-ignore Top-level return in n8n execution scope\nreturn main();"
+      },
+      "id": "c3a61365-ef48-4c9e-b81b-6b14fd28bd36",
+      "name": "Classify & Build Announcement",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2128,
+        -16
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "combinator": "and",
+          "conditions": [
+            {
+              "leftValue": "={{ $json.shouldAnnounce }}",
+              "operator": {
+                "operation": "true",
+                "singleValue": true,
+                "type": "boolean"
+              },
+              "rightValue": true
+            }
+          ],
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 1
+          }
+        },
+        "options": {}
+      },
+      "id": "f8c1c447-2da9-413f-8169-5b0ae4960d1e",
+      "name": "Should Announce?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.4,
+      "position": [
+        2368,
+        -16
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## HomeTheater - Announce New Media to Discord\n\nReceives Jellyfin Webhook plugin `ItemAdded` events, polls Jellyfin (`GET /Items?ids=...&fields=Path,Overview,Genres,ProviderIds`) until metadata and artwork are ready (bounded by `metadataMaxAttempts` and `metadataWaitSeconds` in `Configuration`), classifies the item via `/Items/{id}/Ancestors`, and posts a role-mention embed linking to standard Jellyfin Web (`/web/#/details?id=...`).\n\n- Ensure `[Personal] HomeTheater` bot has **View Channel**, **Send Messages**, and **Embed Links** on `#anime`, `#movies`, `#tv-shows`, `#books`, `#music`, and `#podcasts`.\n- Skips `Series`, `Season`, `MusicArtist`, and individual music `Audio` tracks without waiting.\n- `Lock Final Details` snapshots the final poll iteration before `Fetch Item Ancestors` so downstream nodes never read stale loop iteration 0.\n- Point Jellyfin's Webhook plugin (Generic destination, `Item Added`) to the production `Webhook` URL.",
+        "height": 260,
+        "width": 1120,
+        "color": 4
+      },
+      "id": "7d0928c1-da1c-4713-97a4-97591b32bab2",
+      "name": "Sticky Note",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -48,
+        -416
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://discord.com/api/v10/channels/{{ $json.channelId }}/messages",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "discordBotApi",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.discordPayload) }}",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true,
+              "responseFormat": "json"
+            }
+          },
+          "timeout": 15000
+        }
+      },
+      "id": "a0143a55-b3e1-4ffd-8e59-b03d69f95792",
+      "name": "Send Discord Announcement",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 2000,
+      "position": [
+        2608,
+        0
+      ],
+      "credentials": {
+        "discordBotApi": {
+          "id": "iM3mTaBTE7ulCF38",
+          "name": "[Personal] HomeTheater"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "function main() {\n  const cfg = $('Configuration').first()?.json ?? {};\n  const parsed = $('Convert to JSON').first()?.json ?? {};\n  const detResp = $input.first()?.json ?? {};\n\n  let prevAttempt = 0;\n  try {\n    const waitItem = $('Wait For Metadata').item;\n    const n = Number(waitItem?.json?.attempt || 0);\n    if (Number.isFinite(n) && n > 0) prevAttempt = n;\n  } catch {\n    prevAttempt = 0;\n  }\n  const attempt = prevAttempt + 1;\n\n  const maxAttempts = Math.max(\n    1,\n    Math.min(20, Math.floor(Number(cfg.metadataMaxAttempts ?? 6) || 6))\n  );\n  const waitSeconds = Math.max(\n    5,\n    Math.min(300, Number(cfg.metadataWaitSeconds ?? 30) || 30)\n  );\n\n  const startedAtMs = Number(parsed.pollStartedAtMs || 0);\n  const elapsedMs = startedAtMs > 0 ? Math.max(0, Date.now() - startedAtMs) : 0;\n  const maxElapsedMs = Math.max(0, (maxAttempts - 1) * waitSeconds * 1000 - 2000);\n  const reachedLimit =\n    attempt >= maxAttempts ||\n    (maxAttempts > 1 && startedAtMs > 0 && elapsedMs >= maxElapsedMs);\n\n  const detStatus = Number(detResp.statusCode || 0);\n  const detBody = detResp.body !== undefined ? detResp.body : detResp;\n  /** @type {Array<Record<string, any>>} */\n  const detItems = Array.isArray(detBody?.Items)\n    ? detBody.Items\n    : Array.isArray(detBody)\n      ? detBody\n      : [];\n  /** @type {Record<string, any> | null} */\n  const detailItem = detStatus === 200 && detItems.length > 0 ? detItems[0] : null;\n\n  if (detStatus === 404 || detStatus === 400 || (detStatus === 200 && !detailItem)) {\n    return [\n      {\n        json: {\n          metadataReady: true,\n          itemMissing: true,\n          attempt,\n          maxAttempts,\n          waitReason: 'Item not found on Jellyfin.',\n          detStatus,\n          detailItem: null,\n        },\n      },\n    ];\n  }\n\n  if (detStatus !== 200 || !detailItem) {\n    const metadataReady = reachedLimit;\n    const waitReason = reachedLimit\n      ? 'Max attempts reached after Jellyfin HTTP ' + detStatus + '.'\n      : 'Transient Jellyfin response (HTTP ' + detStatus + ').';\n    return [\n      {\n        json: {\n          metadataReady,\n          itemMissing: false,\n          attempt,\n          maxAttempts,\n          waitReason,\n          detStatus,\n          detailItem: null,\n        },\n      },\n    ];\n  }\n\n  const effectiveType = String(detailItem.Type || parsed.itemType || '').trim();\n  const itemPath = String(detailItem.Path || '').toLowerCase();\n  const isPodcastPath = /\\bpodcasts?\\b/i.test(itemPath);\n\n  if (effectiveType === 'Audio' && !isPodcastPath) {\n    return [\n      {\n        json: {\n          metadataReady: true,\n          itemMissing: false,\n          attempt,\n          maxAttempts,\n          waitReason: 'Non-podcast Audio skipped without waiting.',\n          detStatus,\n          detailItem,\n        },\n      },\n    ];\n  }\n\n  const hasPrimaryImage = Boolean(detailItem?.ImageTags?.Primary);\n  const hasSeriesPrimary = Boolean(detailItem?.SeriesPrimaryImageTag);\n  const hasAlbumPrimary = Boolean(detailItem?.AlbumPrimaryImageTag);\n  const hasOverview = Boolean(String(detailItem?.Overview || '').trim());\n  const hasYear = Boolean(detailItem?.ProductionYear);\n  const hasSeriesName = Boolean(String(detailItem?.SeriesName || '').trim());\n  const hasSeasonEp =\n    detailItem?.ParentIndexNumber !== undefined &&\n    detailItem?.ParentIndexNumber !== null &&\n    detailItem?.IndexNumber !== undefined &&\n    detailItem?.IndexNumber !== null;\n  const hasName = Boolean(String(detailItem?.Name || '').trim());\n\n  /** @type {string[]} */\n  const missing = [];\n  if (effectiveType === 'Movie') {\n    if (!hasPrimaryImage) missing.push('primary image');\n    if (!hasOverview) missing.push('overview');\n    if (!hasYear) missing.push('year');\n  } else if (effectiveType === 'Episode' && !isPodcastPath) {\n    if (!hasPrimaryImage) missing.push('primary image');\n    if (!hasOverview) missing.push('overview');\n    if (!hasSeriesName) missing.push('series name');\n    if (!hasSeasonEp) missing.push('season/episode number');\n    if (detailItem.SeriesId && !hasSeriesPrimary) missing.push('series primary image');\n  } else if (\n    (effectiveType === 'Episode' && isPodcastPath) ||\n    (effectiveType === 'Audio' && isPodcastPath) ||\n    effectiveType === 'AudioBook' ||\n    effectiveType === 'Book' ||\n    effectiveType === 'MusicAlbum'\n  ) {\n    if (!hasName) missing.push('title');\n    if (!hasPrimaryImage && !hasSeriesPrimary && !hasAlbumPrimary) {\n      missing.push('artwork');\n    }\n  }\n\n  let metadataReady = true;\n  let waitReason = '';\n  if (missing.length === 0) {\n    metadataReady = true;\n    waitReason = 'Metadata complete (attempt ' + attempt + '/' + maxAttempts + ').';\n  } else if (reachedLimit) {\n    metadataReady = true;\n    waitReason =\n      'Max attempts reached (' +\n      attempt +\n      '/' +\n      maxAttempts +\n      '); proceeding without: ' +\n      missing.join(', ') +\n      '.';\n  } else {\n    metadataReady = false;\n    waitReason =\n      'Waiting for: ' +\n      missing.join(', ') +\n      ' (attempt ' +\n      attempt +\n      '/' +\n      maxAttempts +\n      ').';\n  }\n\n  return [\n    {\n      json: {\n        metadataReady,\n        itemMissing: false,\n        attempt,\n        maxAttempts,\n        waitReason,\n        detStatus,\n        detailItem,\n      },\n    },\n  ];\n}\n\n// @ts-ignore Top-level return in n8n execution scope\nreturn main();"
+      },
+      "id": "d5ce7db1-f882-4ca7-bcac-b67f28540a38",
+      "name": "Check Metadata Readiness",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1168,
+        -16
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "combinator": "and",
+          "conditions": [
+            {
+              "id": "meta-ready-cond",
+              "leftValue": "={{ $json.metadataReady }}",
+              "operator": {
+                "operation": "true",
+                "singleValue": true,
+                "type": "boolean"
+              },
+              "rightValue": true
+            }
+          ],
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 4
+          }
+        },
+        "options": {}
+      },
+      "id": "1bb26f49-ef61-4135-8d9c-04dc83055804",
+      "name": "Metadata Ready?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.4,
+      "position": [
+        1408,
+        -16
+      ]
+    },
+    {
+      "parameters": {
+        "amount": "={{ Math.max(5, Math.min(300, Number($(\"Configuration\").first().json.metadataWaitSeconds ?? 30) || 30)) }}"
+      },
+      "id": "321a1ff8-3d24-4715-883b-a79c377e3bf2",
+      "name": "Wait For Metadata",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.3,
+      "position": [
+        1168,
+        224
+      ],
+      "webhookId": "7673d6a8-b393-4b2b-a914-5727bc6b1343"
+    },
+    {
+      "parameters": {},
+      "id": "577ae943-b316-4c08-862e-bb9002e1739f",
+      "name": "Lock Final Details",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        1648,
+        -16
+      ]
+    }
+  ],
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Configuration",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Configuration": {
+      "main": [
+        [
+          {
+            "node": "Convert to JSON",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Convert to JSON": {
+      "main": [
+        [
+          {
+            "node": "Should Lookup Item?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Classify & Build Announcement": {
+      "main": [
+        [
+          {
+            "node": "Should Announce?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Should Announce?": {
+      "main": [
+        [
+          {
+            "node": "Send Discord Announcement",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Should Lookup Item?": {
+      "main": [
+        [
+          {
+            "node": "Fetch Item Details",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch Item Details": {
+      "main": [
+        [
+          {
+            "node": "Check Metadata Readiness",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check Metadata Readiness": {
+      "main": [
+        [
+          {
+            "node": "Metadata Ready?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Metadata Ready?": {
+      "main": [
+        [
+          {
+            "node": "Lock Final Details",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Wait For Metadata",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wait For Metadata": {
+      "main": [
+        [
+          {
+            "node": "Fetch Item Details",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Lock Final Details": {
+      "main": [
+        [
+          {
+            "node": "Fetch Item Ancestors",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch Item Ancestors": {
+      "main": [
+        [
+          {
+            "node": "Classify & Build Announcement",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "nodeGroups": [
+    {
+      "id": "b4853188-747a-486a-bf23-8686506fe489",
+      "name": "Parse & Verify Webhook",
+      "nodeIds": [
+        "2babd23f-359f-4b18-916c-9abbc71fca94",
+        "9c789d65-23b1-4363-980e-1245f2c9ec4a",
+        "c888aca4-d730-4fdd-98e2-3622caa86da8"
+      ],
+      "description": "Loads channel/role and polling config, parses text/plain JSON payload, validates ItemAdded/ServerId/ItemType, and gates Jellyfin lookup."
+    },
+    {
+      "id": "f0100d6e-6cc4-4afc-b9c8-9a607e2eb1e1",
+      "name": "Wait for Metadata",
+      "nodeIds": [
+        "554e33f2-fe71-4ec3-a090-3ebf49a187cd",
+        "d5ce7db1-f882-4ca7-bcac-b67f28540a38",
+        "1bb26f49-ef61-4135-8d9c-04dc83055804",
+        "321a1ff8-3d24-4715-883b-a79c377e3bf2",
+        "577ae943-b316-4c08-862e-bb9002e1739f"
+      ],
+      "description": "Bounded poll loop waiting for Jellyfin metadata/artwork before locking the final response."
+    },
+    {
+      "id": "8d4a4c17-b718-4311-9014-041663ea4b33",
+      "name": "Classify & Announce",
+      "nodeIds": [
+        "ce4fb43f-95a2-438c-aec8-f2641c910cd4",
+        "c3a61365-ef48-4c9e-b81b-6b14fd28bd36",
+        "f8c1c447-2da9-413f-8169-5b0ae4960d1e",
+        "a0143a55-b3e1-4ffd-8e59-b03d69f95792"
+      ],
+      "description": "Queries Jellyfin ancestors, classifies into 6 categories, builds rich embed linking to Jellyfin Web, and posts to Discord."
+    }
+  ],
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "timeSavedMode": "fixed",
+    "callerPolicy": "workflowsFromSameOwner",
+    "availableInMCP": true,
+    "errorWorkflow": "lsnj13ecrmOi5Mgx",
+    "timezone": "Asia/Manila"
+  },
+  "staticData": null,
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "aiBuilderAssisted": true,
+    "builderVariant": "mcp"
+  },
+  "tags": [
+    {
+      "id": "QNewOYzyblVWupXs",
+      "name": "space > personal",
+      "createdAt": "2026-07-04T12:40:53.745Z",
+      "updatedAt": "2026-07-05T09:17:37.110Z"
+    },
+    {
+      "id": "NLOXJYm2cXpkM8kQ",
+      "name": "status > wip",
+      "createdAt": "2026-07-05T09:18:05.655Z",
+      "updatedAt": "2026-07-05T09:18:05.655Z"
+    }
+  ],
+  "shared": [
+    {
+      "role": "workflow:owner",
+      "workflowId": "z5TK88tG5M2vhqSB",
+      "projectId": "0vZLjwuHZlIEiMPU",
+      "project": {
+        "id": "0vZLjwuHZlIEiMPU",
+        "name": "Chris Tayao <me@chrisfromnowhere.me>",
+        "type": "personal",
+        "icon": null,
+        "description": null,
+        "customTelemetryTags": [],
+        "creatorId": "31577cf9-c53d-4d9d-a3be-a40f8759e408",
+        "createdAt": "2026-07-04T12:10:14.466Z",
+        "updatedAt": "2026-07-04T12:14:46.491Z"
+      },
+      "createdAt": "2026-12-29T15:55:00.078Z",
+      "updatedAt": "2026-12-29T15:55:00.078Z"
+    }
+  ],
+  "activeVersion": {
+    "versionId": "79870eae-add5-4b42-bfe1-b5eeffe6fc72",
+    "workflowId": "z5TK88tG5M2vhqSB",
+    "nodes": [
+      {
+        "parameters": {
+          "httpMethod": "POST",
+          "path": "2ee3314b-a950-4fec-b96e-46404f47cf4a",
+          "options": {}
+        },
+        "id": "87c83088-5962-474b-92be-e2d3da3aef8e",
+        "name": "Webhook",
+        "webhookId": "2ee3314b-a950-4fec-b96e-46404f47cf4a",
+        "type": "n8n-nodes-base.webhook",
+        "typeVersion": 2.3,
+        "position": [
+          0,
+          0
+        ]
+      },
+      {
+        "parameters": {
+          "jsCode": "/**\n * @param {string} skipReason\n */\nfunction skip(skipReason) {\n  return [\n    {\n      json: {\n        shouldLookup: false,\n        skipReason,\n        itemId: '',\n        itemType: '',\n        pollStartedAtMs: 0,\n        payload: {},\n      },\n    },\n  ];\n}\n\nfunction main() {\n  const cfg = $('Configuration').first()?.json ?? {};\n  const rawBody = $('Webhook').first()?.json?.body;\n\n  /** @type {Record<string, any>} */\n  let payload = {};\n  if (typeof rawBody === 'string') {\n    try {\n      const parsed = JSON.parse(rawBody);\n      if (parsed && typeof parsed === 'object') {\n        payload = parsed;\n      } else {\n        return skip('Webhook body JSON is not an object.');\n      }\n    } catch {\n      return skip('Invalid JSON in webhook body.');\n    }\n  } else if (rawBody && typeof rawBody === 'object') {\n    payload = rawBody;\n  } else {\n    return skip('Empty webhook body.');\n  }\n\n  const notificationType = String(payload.NotificationType || '').trim();\n  if (notificationType && notificationType !== 'ItemAdded') {\n    return skip('Ignored NotificationType: ' + notificationType);\n  }\n\n  const expectedServerId = String(cfg.jellyfinServerId || '').trim().toLowerCase();\n  const actualServerId = String(payload.ServerId || '').trim().toLowerCase();\n  if (expectedServerId && actualServerId !== expectedServerId) {\n    return skip('ServerId mismatch.');\n  }\n\n  const itemId = String(payload.ItemId || '').trim();\n  if (!itemId || !/^[a-f0-9-]{8,64}$/i.test(itemId)) {\n    return skip('Missing or invalid ItemId.');\n  }\n\n  const itemType = String(payload.ItemType || '').trim();\n  const candidates = ['Movie', 'Episode', 'MusicAlbum', 'Book', 'AudioBook', 'Audio'];\n  if (!candidates.includes(itemType)) {\n    return skip('Ignored ItemType: ' + (itemType || 'unknown'));\n  }\n\n  return [\n    {\n      json: {\n        shouldLookup: true,\n        skipReason: '',\n        itemId,\n        itemType,\n        pollStartedAtMs: Date.now(),\n        payload,\n      },\n    },\n  ];\n}\n\n// @ts-ignore Top-level return in n8n execution scope\nreturn main();"
+        },
+        "id": "9c789d65-23b1-4363-980e-1245f2c9ec4a",
+        "name": "Convert to JSON",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          432,
+          0
+        ]
+      },
+      {
+        "parameters": {
+          "assignments": {
+            "assignments": [
+              {
+                "id": "cfg-guild",
+                "name": "discordGuildId",
+                "type": "string",
+                "value": "916943004810498068"
+              },
+              {
+                "id": "cfg-server-id",
+                "name": "jellyfinServerId",
+                "type": "string",
+                "value": "599b273b74ea4a2dafa01ea96231b0d0"
+              },
+              {
+                "id": "cfg-jf-url",
+                "name": "jellyfinUrl",
+                "type": "string",
+                "value": "https://watch.cheeseless.party"
+              },
+              {
+                "id": "cfg-anime-ch",
+                "name": "animeChannelId",
+                "type": "string",
+                "value": "916952927682301972"
+              },
+              {
+                "id": "cfg-anime-role",
+                "name": "animeRoleId",
+                "type": "string",
+                "value": "1586043024780165281"
+              },
+              {
+                "id": "cfg-movies-ch",
+                "name": "moviesChannelId",
+                "type": "string",
+                "value": "916956975215038494"
+              },
+              {
+                "id": "cfg-movies-role",
+                "name": "moviesRoleId",
+                "type": "string",
+                "value": "1586043541426278510"
+              },
+              {
+                "id": "cfg-tv-ch",
+                "name": "tvShowsChannelId",
+                "type": "string",
+                "value": "916958228502417448"
+              },
+              {
+                "id": "cfg-tv-role",
+                "name": "tvShowsRoleId",
+                "type": "string",
+                "value": "1586043723723309188"
+              },
+              {
+                "id": "cfg-books-ch",
+                "name": "booksChannelId",
+                "type": "string",
+                "value": "1141008816549408798"
+              },
+              {
+                "id": "cfg-books-role",
+                "name": "booksRoleId",
+                "type": "string",
+                "value": "1586043872570515486"
+              },
+              {
+                "id": "cfg-music-ch",
+                "name": "musicChannelId",
+                "type": "string",
+                "value": "985909880282026054"
+              },
+              {
+                "id": "cfg-music-role",
+                "name": "musicRoleId",
+                "type": "string",
+                "value": "1586043956255527053"
+              },
+              {
+                "id": "cfg-pod-ch",
+                "name": "podcastsChannelId",
+                "type": "string",
+                "value": "985909816377618452"
+              },
+              {
+                "id": "cfg-pod-role",
+                "name": "podcastsRoleId",
+                "type": "string",
+                "value": "1586044049167491263"
+              },
+              {
+                "id": "cfg-meta-max-attempts",
+                "name": "metadataMaxAttempts",
+                "type": "number",
+                "value": 6
+              },
+              {
+                "id": "cfg-meta-wait-seconds",
+                "name": "metadataWaitSeconds",
+                "type": "number",
+                "value": 30
+              }
+            ]
+          },
+          "options": {
+            "dotNotation": false
+          }
+        },
+        "id": "2babd23f-359f-4b18-916c-9abbc71fca94",
+        "name": "Configuration",
+        "type": "n8n-nodes-base.set",
+        "typeVersion": 3.5,
+        "position": [
+          192,
+          0
+        ]
+      },
+      {
+        "parameters": {
+          "conditions": {
+            "options": {
+              "caseSensitive": true,
+              "leftValue": "",
+              "typeValidation": "strict",
+              "version": 4
+            },
+            "conditions": [
+              {
+                "leftValue": "={{ $json.shouldLookup }}",
+                "operator": {
+                  "operation": "true",
+                  "singleValue": true,
+                  "type": "boolean"
+                },
+                "rightValue": true,
+                "id": "494954aa-a210-4430-9e0a-14a0e931e701"
+              }
+            ],
+            "combinator": "and"
+          },
+          "options": {}
+        },
+        "id": "c888aca4-d730-4fdd-98e2-3622caa86da8",
+        "name": "Should Lookup Item?",
+        "type": "n8n-nodes-base.if",
+        "typeVersion": 2.4,
+        "position": [
+          672,
+          0
+        ]
+      },
+      {
+        "parameters": {
+          "url": "={{ $(\"Configuration\").first().json.jellyfinUrl.replace(/\\/+$/, \"\") }}/Items/{{ $(\"Convert to JSON\").first().json.itemId }}/Ancestors",
+          "authentication": "genericCredentialType",
+          "genericAuthType": "httpHeaderAuth",
+          "options": {
+            "response": {
+              "response": {
+                "fullResponse": true,
+                "neverError": true,
+                "responseFormat": "json"
+              }
+            },
+            "timeout": 15000
+          }
+        },
+        "id": "ce4fb43f-95a2-438c-aec8-f2641c910cd4",
+        "name": "Fetch Item Ancestors",
+        "type": "n8n-nodes-base.httpRequest",
+        "typeVersion": 4.5,
+        "retryOnFail": true,
+        "maxTries": 2,
+        "waitBetweenTries": 1500,
+        "position": [
+          1888,
+          -16
+        ],
+        "credentials": {
+          "httpHeaderAuth": {
+            "id": "slUlO8HrzUC6lWYV",
+            "name": "[Personal] Thirio Jellyfin Header Auth"
+          }
+        },
+        "onError": "continueRegularOutput"
+      },
+      {
+        "parameters": {
+          "url": "={{ $(\"Configuration\").first().json.jellyfinUrl.replace(/\\/+$/, \"\") }}/Items?ids={{ $(\"Convert to JSON\").first().json.itemId }}&fields=Path,Overview,Genres,ProviderIds",
+          "authentication": "genericCredentialType",
+          "genericAuthType": "httpHeaderAuth",
+          "options": {
+            "response": {
+              "response": {
+                "fullResponse": true,
+                "neverError": true,
+                "responseFormat": "json"
+              }
+            },
+            "timeout": 15000
+          }
+        },
+        "id": "554e33f2-fe71-4ec3-a090-3ebf49a187cd",
+        "name": "Fetch Item Details",
+        "type": "n8n-nodes-base.httpRequest",
+        "typeVersion": 4.5,
+        "retryOnFail": true,
+        "maxTries": 2,
+        "waitBetweenTries": 1500,
+        "position": [
+          928,
+          -16
+        ],
+        "credentials": {
+          "httpHeaderAuth": {
+            "id": "slUlO8HrzUC6lWYV",
+            "name": "[Personal] Thirio Jellyfin Header Auth"
+          }
+        },
+        "onError": "continueRegularOutput"
+      },
+      {
+        "parameters": {
+          "jsCode": "/**\n * @param {string} skipReason\n * @param {number} [pollAttempts]\n * @param {string} [metadataStatus]\n */\nfunction skipAnnounce(skipReason, pollAttempts = 0, metadataStatus = '') {\n  return [\n    {\n      json: {\n        shouldAnnounce: false,\n        skipReason,\n        category: '',\n        channelId: '',\n        roleId: '',\n        content: '',\n        embed: null,\n        discordPayload: null,\n        pollAttempts,\n        metadataStatus,\n      },\n    },\n  ];\n}\n\n/**\n * @param {any} text\n * @param {number} maxLen\n * @returns {string}\n */\nfunction truncate(text, maxLen) {\n  const s = String(text || '').replace(/\\s+/g, ' ').trim();\n  if (!s) return '';\n  return s.length > maxLen ? s.slice(0, maxLen - 3).trimEnd() + '...' : s;\n}\n\n/**\n * @param {Record<string, any>} payload\n * @param {Record<string, any> | null} detailItem\n * @returns {string}\n */\nfunction formatRuntime(payload, detailItem) {\n  const detailTicks = Number(detailItem?.RunTimeTicks || 0);\n  if (Number.isFinite(detailTicks) && detailTicks > 0) {\n    const totalMins = Math.round(detailTicks / 600000000);\n    const hours = Math.floor(totalMins / 60);\n    const mins = totalMins % 60;\n    if (hours > 0 && mins > 0) return hours + 'h ' + mins + 'm';\n    if (hours > 0) return hours + 'h';\n    if (mins > 0) return mins + 'm';\n  }\n  const raw = String(payload.RunTime || '').trim();\n  const match = raw.match(/^(\\d+):(\\d+)(?::(\\d+))?$/);\n  if (match) {\n    const hours = Number(match[1]);\n    const mins = Number(match[2]);\n    if (hours > 0 && mins > 0) return hours + 'h ' + mins + 'm';\n    if (hours > 0) return hours + 'h';\n    if (mins > 0) return mins + 'm';\n  }\n  const payloadTicks = Number(payload.RunTimeTicks || 0);\n  if (Number.isFinite(payloadTicks) && payloadTicks > 0) {\n    const totalMins = Math.round(payloadTicks / 600000000);\n    const hours = Math.floor(totalMins / 60);\n    const mins = totalMins % 60;\n    if (hours > 0 && mins > 0) return hours + 'h ' + mins + 'm';\n    if (hours > 0) return hours + 'h';\n    if (mins > 0) return mins + 'm';\n  }\n  return '';\n}\n\n/**\n * @param {any} n\n * @returns {string}\n */\nfunction pad2(n) {\n  const num = Number(n);\n  if (!Number.isFinite(num) || num < 0) return '';\n  return String(Math.floor(num)).padStart(2, '0');\n}\n\nfunction main() {\n  const cfg = $('Configuration').first()?.json ?? {};\n  const parsed = $('Convert to JSON').first()?.json ?? {};\n  const ancResp = $input.first()?.json ?? {};\n  const finalDetails = $('Lock Final Details').first()?.json ?? {};\n\n  const pollAttempts = Number(finalDetails.attempt || 1);\n  const metadataStatus = String(finalDetails.waitReason || '');\n\n  const jellyfinUrl = String(cfg.jellyfinUrl || '').trim().replace(/\\/+$/, '');\n  const itemId = String(parsed.itemId || '').trim();\n  const itemType = String(parsed.itemType || '').trim();\n  /** @type {Record<string, any>} */\n  const payload = parsed.payload && typeof parsed.payload === 'object' ? parsed.payload : {};\n\n  const ancStatus = Number(ancResp.statusCode || 0);\n  const ancBody = ancResp.body !== undefined ? ancResp.body : ancResp;\n  /** @type {Array<Record<string, any>>} */\n  const ancestors =\n    ancStatus === 200 && Array.isArray(ancBody) ? ancBody : [];\n\n  /** @type {Record<string, any> | null} */\n  const detailItem =\n    finalDetails.detailItem && typeof finalDetails.detailItem === 'object'\n      ? finalDetails.detailItem\n      : null;\n\n  if (finalDetails.itemMissing || (ancestors.length === 0 && !detailItem)) {\n    return skipAnnounce('Item not verified on Jellyfin.', pollAttempts, metadataStatus);\n  }\n\n  const collectionFolder =\n    ancestors.find((a) => a && a.Type === 'CollectionFolder') ||\n    ancestors.find((a) => a && a.Type === 'Folder' && a.Name && a.Name !== 'Media Folders') ||\n    null;\n  const seriesAncestor = ancestors.find((a) => a && a.Type === 'Series') || null;\n  const albumAncestor = ancestors.find((a) => a && a.Type === 'MusicAlbum') || null;\n\n  const libraryName = String(collectionFolder?.Name || '').trim();\n  const collectionType = String(collectionFolder?.CollectionType || '').trim().toLowerCase();\n  const itemPath = String(detailItem?.Path || '').trim();\n  const matchTarget = (libraryName + ' ' + itemPath).toLowerCase();\n\n  let category = '';\n  let noun = '';\n  let channelId = '';\n  let roleId = '';\n  let color = 6514417;\n\n  if (/\\banime\\b/i.test(matchTarget)) {\n    if (itemType !== 'Movie' && itemType !== 'Episode') {\n      return skipAnnounce('Skipped non-video Anime itemType: ' + itemType, pollAttempts, metadataStatus);\n    }\n    category = 'anime';\n    noun = itemType === 'Movie' ? 'anime movie' : 'anime episode';\n    channelId = String(cfg.animeChannelId || '');\n    roleId = String(cfg.animeRoleId || '');\n    color = 15485081;\n  } else if (/\\bpodcasts?\\b/i.test(matchTarget)) {\n    if (itemType !== 'Episode' && itemType !== 'Audio' && itemType !== 'AudioBook') {\n      return skipAnnounce('Skipped Podcast itemType: ' + itemType, pollAttempts, metadataStatus);\n    }\n    category = 'podcasts';\n    noun = 'podcast episode';\n    channelId = String(cfg.podcastsChannelId || '');\n    roleId = String(cfg.podcastsRoleId || '');\n    color = 9133302;\n  } else if (\n    /\\b(books?|audiobooks?|comics?|manga)\\b/i.test(matchTarget) ||\n    collectionType === 'books' ||\n    itemType === 'Book' ||\n    itemType === 'AudioBook'\n  ) {\n    if (itemType !== 'Book' && itemType !== 'AudioBook') {\n      return skipAnnounce('Skipped Books itemType: ' + itemType, pollAttempts, metadataStatus);\n    }\n    category = 'books';\n    noun = itemType === 'AudioBook' ? 'audiobook' : 'book';\n    channelId = String(cfg.booksChannelId || '');\n    roleId = String(cfg.booksRoleId || '');\n    color = 16096779;\n  } else if (\n    /\\bmusic\\b/i.test(matchTarget) ||\n    collectionType === 'music' ||\n    itemType === 'MusicAlbum'\n  ) {\n    if (itemType !== 'MusicAlbum') {\n      return skipAnnounce('Skipped individual Music itemType: ' + itemType, pollAttempts, metadataStatus);\n    }\n    category = 'music';\n    noun = 'album';\n    channelId = String(cfg.musicChannelId || '');\n    roleId = String(cfg.musicRoleId || '');\n    color = 1096065;\n  } else if (itemType === 'Movie') {\n    category = 'movies';\n    noun = 'movie';\n    channelId = String(cfg.moviesChannelId || '');\n    roleId = String(cfg.moviesRoleId || '');\n    color = 6514417;\n  } else if (itemType === 'Episode') {\n    category = 'tv_shows';\n    noun = 'episode';\n    channelId = String(cfg.tvShowsChannelId || '');\n    roleId = String(cfg.tvShowsRoleId || '');\n    color = 3900150;\n  } else {\n    return skipAnnounce('Unmatched category for itemType: ' + itemType, pollAttempts, metadataStatus);\n  }\n\n  if (!channelId || !roleId) {\n    return skipAnnounce('Missing channelId or roleId for category: ' + category, pollAttempts, metadataStatus);\n  }\n\n  const serverName = String(payload.ServerName || 'Thirio').trim() || 'Thirio';\n  const itemName = String(detailItem?.Name || payload.Name || 'Untitled').trim();\n  const year = detailItem?.ProductionYear || payload.Year || '';\n  const yearSuffix = year ? ' (' + String(year) + ')' : '';\n  const seriesName = String(\n    detailItem?.SeriesName || seriesAncestor?.Name || payload.SeriesName || ''\n  ).trim();\n  const artist = String(\n    detailItem?.AlbumArtist ||\n      (Array.isArray(detailItem?.Artists) ? detailItem.Artists[0] : '') ||\n      payload.AlbumArtist ||\n      ''\n  ).trim();\n  const albumName = String(\n    detailItem?.Album || albumAncestor?.Name || payload.Album || ''\n  ).trim();\n\n  let title = itemName + yearSuffix;\n  if (category === 'podcasts') {\n    const showName = seriesName || albumName || artist;\n    title = showName ? showName + ' - ' + itemName : itemName;\n  } else if (itemType === 'Episode') {\n    const seasonPad = pad2(\n      detailItem?.ParentIndexNumber ?? payload.SeasonNumber\n    );\n    const epPad = pad2(detailItem?.IndexNumber ?? payload.EpisodeNumber);\n    const code = seasonPad && epPad ? 'S' + seasonPad + 'E' + epPad : '';\n    const parts = [seriesName, code, itemName].filter(Boolean);\n    title = parts.join(' - ') || itemName;\n  } else if (itemType === 'MusicAlbum' || itemType === 'Book' || itemType === 'AudioBook') {\n    title = (artist ? artist + ' - ' : '') + itemName + yearSuffix;\n  }\n\n  const content = '<@&' + roleId + '> New ' + noun + ' added to **' + serverName + '**!';\n  const overview = truncate(detailItem?.Overview || payload.Overview || '', 350);\n  const runtime = formatRuntime(payload, detailItem);\n  const videoTitle = String(payload.Video_0_Title || '').trim();\n  const audioTitle = String(payload.Audio_0_Title || '').trim();\n  const quality = [videoTitle, audioTitle].filter(Boolean).join(' | ');\n\n  /** @type {string[]} */\n  let genreList = [];\n  if (Array.isArray(detailItem?.Genres) && detailItem.Genres.length > 0) {\n    genreList = detailItem.Genres.map((/** @type {any} */ g) => String(g || '').trim()).filter(Boolean);\n  } else if (typeof payload.Genres === 'string' && payload.Genres.trim()) {\n    genreList = payload.Genres.split(',').map((g) => g.trim()).filter(Boolean);\n  }\n  const genresText = genreList.slice(0, 4).join(', ');\n\n  /** @type {Array<{ name: string, value: string, inline: boolean }>} */\n  const fields = [];\n  if (runtime) fields.push({ name: 'Runtime', value: runtime, inline: true });\n  if (quality) fields.push({ name: 'Quality', value: truncate(quality, 120), inline: true });\n  if (genresText) fields.push({ name: 'Genres', value: genresText, inline: true });\n  if (libraryName) fields.push({ name: 'Library', value: libraryName, inline: true });\n\n  const rawTs = payload.UtcTimestamp ? new Date(String(payload.UtcTimestamp)) : new Date();\n  const timestamp = isNaN(rawTs.getTime()) ? new Date().toISOString() : rawTs.toISOString();\n\n  /** @type {Record<string, any>} */\n  const embed = {\n    title: truncate(title, 250),\n    color,\n    footer: {\n      text: serverName + (libraryName ? ' | ' + libraryName : ''),\n    },\n    timestamp,\n  };\n  if (jellyfinUrl) {\n    embed.url = jellyfinUrl + '/web/#/details?id=' + encodeURIComponent(itemId);\n  }\n  if (overview) {\n    embed.description = overview;\n  }\n  if (fields.length > 0) {\n    embed.fields = fields;\n  }\n\n  const hasItemPrimary = Boolean(detailItem?.ImageTags?.Primary);\n  const seriesThumbId = String(\n    detailItem?.SeriesId || seriesAncestor?.Id || ''\n  ).trim();\n  const hasSeriesPrimary = Boolean(\n    detailItem?.SeriesPrimaryImageTag || seriesAncestor?.ImageTags?.Primary\n  );\n  const albumThumbId = String(\n    detailItem?.AlbumId || albumAncestor?.Id || ''\n  ).trim();\n  const hasAlbumPrimary = Boolean(detailItem?.AlbumPrimaryImageTag);\n\n  if (jellyfinUrl) {\n    if (itemType === 'Episode' && category !== 'podcasts') {\n      if (hasItemPrimary) {\n        embed.image = {\n          url: jellyfinUrl + '/Items/' + encodeURIComponent(itemId) + '/Images/Primary?maxWidth=800',\n        };\n      }\n      if (seriesThumbId && hasSeriesPrimary) {\n        embed.thumbnail = {\n          url: jellyfinUrl + '/Items/' + encodeURIComponent(seriesThumbId) + '/Images/Primary?maxWidth=300',\n        };\n      }\n    } else if (hasItemPrimary) {\n      embed.thumbnail = {\n        url: jellyfinUrl + '/Items/' + encodeURIComponent(itemId) + '/Images/Primary?maxWidth=300',\n      };\n    } else if (seriesThumbId && hasSeriesPrimary) {\n      embed.thumbnail = {\n        url: jellyfinUrl + '/Items/' + encodeURIComponent(seriesThumbId) + '/Images/Primary?maxWidth=300',\n      };\n    } else if (albumThumbId && hasAlbumPrimary) {\n      embed.thumbnail = {\n        url: jellyfinUrl + '/Items/' + encodeURIComponent(albumThumbId) + '/Images/Primary?maxWidth=300',\n      };\n    }\n  }\n\n  const discordPayload = {\n    content,\n    embeds: [embed],\n    allowed_mentions: {\n      roles: [roleId],\n    },\n  };\n\n  return [\n    {\n      json: {\n        shouldAnnounce: true,\n        skipReason: '',\n        category,\n        channelId,\n        roleId,\n        content,\n        embed,\n        discordPayload,\n        pollAttempts,\n        metadataStatus,\n      },\n    },\n  ];\n}\n\n// @ts-ignore Top-level return in n8n execution scope\nreturn main();"
+        },
+        "id": "c3a61365-ef48-4c9e-b81b-6b14fd28bd36",
+        "name": "Classify & Build Announcement",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          2128,
+          -16
+        ]
+      },
+      {
+        "parameters": {
+          "conditions": {
+            "combinator": "and",
+            "conditions": [
+              {
+                "leftValue": "={{ $json.shouldAnnounce }}",
+                "operator": {
+                  "operation": "true",
+                  "singleValue": true,
+                  "type": "boolean"
+                },
+                "rightValue": true
+              }
+            ],
+            "options": {
+              "caseSensitive": true,
+              "leftValue": "",
+              "typeValidation": "strict",
+              "version": 1
+            }
+          },
+          "options": {}
+        },
+        "id": "f8c1c447-2da9-413f-8169-5b0ae4960d1e",
+        "name": "Should Announce?",
+        "type": "n8n-nodes-base.if",
+        "typeVersion": 2.4,
+        "position": [
+          2368,
+          -16
+        ]
+      },
+      {
+        "parameters": {
+          "content": "## HomeTheater - Announce New Media to Discord\n\nReceives Jellyfin Webhook plugin `ItemAdded` events, polls Jellyfin (`GET /Items?ids=...&fields=Path,Overview,Genres,ProviderIds`) until metadata and artwork are ready (bounded by `metadataMaxAttempts` and `metadataWaitSeconds` in `Configuration`), classifies the item via `/Items/{id}/Ancestors`, and posts a role-mention embed linking to standard Jellyfin Web (`/web/#/details?id=...`).\n\n- Ensure `[Personal] HomeTheater` bot has **View Channel**, **Send Messages**, and **Embed Links** on `#anime`, `#movies`, `#tv-shows`, `#books`, `#music`, and `#podcasts`.\n- Skips `Series`, `Season`, `MusicArtist`, and individual music `Audio` tracks without waiting.\n- `Lock Final Details` snapshots the final poll iteration before `Fetch Item Ancestors` so downstream nodes never read stale loop iteration 0.\n- Point Jellyfin's Webhook plugin (Generic destination, `Item Added`) to the production `Webhook` URL.",
+          "height": 260,
+          "width": 1120,
+          "color": 4
+        },
+        "id": "7d0928c1-da1c-4713-97a4-97591b32bab2",
+        "name": "Sticky Note",
+        "type": "n8n-nodes-base.stickyNote",
+        "typeVersion": 1,
+        "position": [
+          -48,
+          -416
+        ]
+      },
+      {
+        "parameters": {
+          "method": "POST",
+          "url": "=https://discord.com/api/v10/channels/{{ $json.channelId }}/messages",
+          "authentication": "predefinedCredentialType",
+          "nodeCredentialType": "discordBotApi",
+          "sendBody": true,
+          "specifyBody": "json",
+          "jsonBody": "={{ JSON.stringify($json.discordPayload) }}",
+          "options": {
+            "response": {
+              "response": {
+                "fullResponse": true,
+                "neverError": true,
+                "responseFormat": "json"
+              }
+            },
+            "timeout": 15000
+          }
+        },
+        "id": "a0143a55-b3e1-4ffd-8e59-b03d69f95792",
+        "name": "Send Discord Announcement",
+        "type": "n8n-nodes-base.httpRequest",
+        "typeVersion": 4.5,
+        "retryOnFail": true,
+        "maxTries": 2,
+        "waitBetweenTries": 2000,
+        "position": [
+          2608,
+          0
+        ],
+        "credentials": {
+          "discordBotApi": {
+            "id": "iM3mTaBTE7ulCF38",
+            "name": "[Personal] HomeTheater"
+          }
+        },
+        "onError": "continueRegularOutput"
+      },
+      {
+        "parameters": {
+          "jsCode": "function main() {\n  const cfg = $('Configuration').first()?.json ?? {};\n  const parsed = $('Convert to JSON').first()?.json ?? {};\n  const detResp = $input.first()?.json ?? {};\n\n  let prevAttempt = 0;\n  try {\n    const waitItem = $('Wait For Metadata').item;\n    const n = Number(waitItem?.json?.attempt || 0);\n    if (Number.isFinite(n) && n > 0) prevAttempt = n;\n  } catch {\n    prevAttempt = 0;\n  }\n  const attempt = prevAttempt + 1;\n\n  const maxAttempts = Math.max(\n    1,\n    Math.min(20, Math.floor(Number(cfg.metadataMaxAttempts ?? 6) || 6))\n  );\n  const waitSeconds = Math.max(\n    5,\n    Math.min(300, Number(cfg.metadataWaitSeconds ?? 30) || 30)\n  );\n\n  const startedAtMs = Number(parsed.pollStartedAtMs || 0);\n  const elapsedMs = startedAtMs > 0 ? Math.max(0, Date.now() - startedAtMs) : 0;\n  const maxElapsedMs = Math.max(0, (maxAttempts - 1) * waitSeconds * 1000 - 2000);\n  const reachedLimit =\n    attempt >= maxAttempts ||\n    (maxAttempts > 1 && startedAtMs > 0 && elapsedMs >= maxElapsedMs);\n\n  const detStatus = Number(detResp.statusCode || 0);\n  const detBody = detResp.body !== undefined ? detResp.body : detResp;\n  /** @type {Array<Record<string, any>>} */\n  const detItems = Array.isArray(detBody?.Items)\n    ? detBody.Items\n    : Array.isArray(detBody)\n      ? detBody\n      : [];\n  /** @type {Record<string, any> | null} */\n  const detailItem = detStatus === 200 && detItems.length > 0 ? detItems[0] : null;\n\n  if (detStatus === 404 || detStatus === 400 || (detStatus === 200 && !detailItem)) {\n    return [\n      {\n        json: {\n          metadataReady: true,\n          itemMissing: true,\n          attempt,\n          maxAttempts,\n          waitReason: 'Item not found on Jellyfin.',\n          detStatus,\n          detailItem: null,\n        },\n      },\n    ];\n  }\n\n  if (detStatus !== 200 || !detailItem) {\n    const metadataReady = reachedLimit;\n    const waitReason = reachedLimit\n      ? 'Max attempts reached after Jellyfin HTTP ' + detStatus + '.'\n      : 'Transient Jellyfin response (HTTP ' + detStatus + ').';\n    return [\n      {\n        json: {\n          metadataReady,\n          itemMissing: false,\n          attempt,\n          maxAttempts,\n          waitReason,\n          detStatus,\n          detailItem: null,\n        },\n      },\n    ];\n  }\n\n  const effectiveType = String(detailItem.Type || parsed.itemType || '').trim();\n  const itemPath = String(detailItem.Path || '').toLowerCase();\n  const isPodcastPath = /\\bpodcasts?\\b/i.test(itemPath);\n\n  if (effectiveType === 'Audio' && !isPodcastPath) {\n    return [\n      {\n        json: {\n          metadataReady: true,\n          itemMissing: false,\n          attempt,\n          maxAttempts,\n          waitReason: 'Non-podcast Audio skipped without waiting.',\n          detStatus,\n          detailItem,\n        },\n      },\n    ];\n  }\n\n  const hasPrimaryImage = Boolean(detailItem?.ImageTags?.Primary);\n  const hasSeriesPrimary = Boolean(detailItem?.SeriesPrimaryImageTag);\n  const hasAlbumPrimary = Boolean(detailItem?.AlbumPrimaryImageTag);\n  const hasOverview = Boolean(String(detailItem?.Overview || '').trim());\n  const hasYear = Boolean(detailItem?.ProductionYear);\n  const hasSeriesName = Boolean(String(detailItem?.SeriesName || '').trim());\n  const hasSeasonEp =\n    detailItem?.ParentIndexNumber !== undefined &&\n    detailItem?.ParentIndexNumber !== null &&\n    detailItem?.IndexNumber !== undefined &&\n    detailItem?.IndexNumber !== null;\n  const hasName = Boolean(String(detailItem?.Name || '').trim());\n\n  /** @type {string[]} */\n  const missing = [];\n  if (effectiveType === 'Movie') {\n    if (!hasPrimaryImage) missing.push('primary image');\n    if (!hasOverview) missing.push('overview');\n    if (!hasYear) missing.push('year');\n  } else if (effectiveType === 'Episode' && !isPodcastPath) {\n    if (!hasPrimaryImage) missing.push('primary image');\n    if (!hasOverview) missing.push('overview');\n    if (!hasSeriesName) missing.push('series name');\n    if (!hasSeasonEp) missing.push('season/episode number');\n    if (detailItem.SeriesId && !hasSeriesPrimary) missing.push('series primary image');\n  } else if (\n    (effectiveType === 'Episode' && isPodcastPath) ||\n    (effectiveType === 'Audio' && isPodcastPath) ||\n    effectiveType === 'AudioBook' ||\n    effectiveType === 'Book' ||\n    effectiveType === 'MusicAlbum'\n  ) {\n    if (!hasName) missing.push('title');\n    if (!hasPrimaryImage && !hasSeriesPrimary && !hasAlbumPrimary) {\n      missing.push('artwork');\n    }\n  }\n\n  let metadataReady = true;\n  let waitReason = '';\n  if (missing.length === 0) {\n    metadataReady = true;\n    waitReason = 'Metadata complete (attempt ' + attempt + '/' + maxAttempts + ').';\n  } else if (reachedLimit) {\n    metadataReady = true;\n    waitReason =\n      'Max attempts reached (' +\n      attempt +\n      '/' +\n      maxAttempts +\n      '); proceeding without: ' +\n      missing.join(', ') +\n      '.';\n  } else {\n    metadataReady = false;\n    waitReason =\n      'Waiting for: ' +\n      missing.join(', ') +\n      ' (attempt ' +\n      attempt +\n      '/' +\n      maxAttempts +\n      ').';\n  }\n\n  return [\n    {\n      json: {\n        metadataReady,\n        itemMissing: false,\n        attempt,\n        maxAttempts,\n        waitReason,\n        detStatus,\n        detailItem,\n      },\n    },\n  ];\n}\n\n// @ts-ignore Top-level return in n8n execution scope\nreturn main();"
+        },
+        "id": "d5ce7db1-f882-4ca7-bcac-b67f28540a38",
+        "name": "Check Metadata Readiness",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          1168,
+          -16
+        ]
+      },
+      {
+        "parameters": {
+          "conditions": {
+            "combinator": "and",
+            "conditions": [
+              {
+                "id": "meta-ready-cond",
+                "leftValue": "={{ $json.metadataReady }}",
+                "operator": {
+                  "operation": "true",
+                  "singleValue": true,
+                  "type": "boolean"
+                },
+                "rightValue": true
+              }
+            ],
+            "options": {
+              "caseSensitive": true,
+              "leftValue": "",
+              "typeValidation": "strict",
+              "version": 4
+            }
+          },
+          "options": {}
+        },
+        "id": "1bb26f49-ef61-4135-8d9c-04dc83055804",
+        "name": "Metadata Ready?",
+        "type": "n8n-nodes-base.if",
+        "typeVersion": 2.4,
+        "position": [
+          1408,
+          -16
+        ]
+      },
+      {
+        "parameters": {
+          "amount": "={{ Math.max(5, Math.min(300, Number($(\"Configuration\").first().json.metadataWaitSeconds ?? 30) || 30)) }}"
+        },
+        "id": "321a1ff8-3d24-4715-883b-a79c377e3bf2",
+        "name": "Wait For Metadata",
+        "type": "n8n-nodes-base.wait",
+        "typeVersion": 1.3,
+        "position": [
+          1168,
+          224
+        ],
+        "webhookId": "7673d6a8-b393-4b2b-a914-5727bc6b1343"
+      },
+      {
+        "parameters": {},
+        "id": "577ae943-b316-4c08-862e-bb9002e1739f",
+        "name": "Lock Final Details",
+        "type": "n8n-nodes-base.noOp",
+        "typeVersion": 1,
+        "position": [
+          1648,
+          -16
+        ]
+      }
+    ],
+    "connections": {
+      "Webhook": {
+        "main": [
+          [
+            {
+              "node": "Configuration",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Configuration": {
+        "main": [
+          [
+            {
+              "node": "Convert to JSON",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Convert to JSON": {
+        "main": [
+          [
+            {
+              "node": "Should Lookup Item?",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Classify & Build Announcement": {
+        "main": [
+          [
+            {
+              "node": "Should Announce?",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Should Announce?": {
+        "main": [
+          [
+            {
+              "node": "Send Discord Announcement",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Should Lookup Item?": {
+        "main": [
+          [
+            {
+              "node": "Fetch Item Details",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Fetch Item Details": {
+        "main": [
+          [
+            {
+              "node": "Check Metadata Readiness",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Check Metadata Readiness": {
+        "main": [
+          [
+            {
+              "node": "Metadata Ready?",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Metadata Ready?": {
+        "main": [
+          [
+            {
+              "node": "Lock Final Details",
+              "type": "main",
+              "index": 0
+            }
+          ],
+          [
+            {
+              "node": "Wait For Metadata",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Wait For Metadata": {
+        "main": [
+          [
+            {
+              "node": "Fetch Item Details",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Lock Final Details": {
+        "main": [
+          [
+            {
+              "node": "Fetch Item Ancestors",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Fetch Item Ancestors": {
+        "main": [
+          [
+            {
+              "node": "Classify & Build Announcement",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      }
+    },
+    "nodeGroups": [
+      {
+        "id": "b4853188-747a-486a-bf23-8686506fe489",
+        "name": "Parse & Verify Webhook",
+        "nodeIds": [
+          "2babd23f-359f-4b18-916c-9abbc71fca94",
+          "9c789d65-23b1-4363-980e-1245f2c9ec4a",
+          "c888aca4-d730-4fdd-98e2-3622caa86da8"
+        ],
+        "description": "Loads channel/role and polling config, parses text/plain JSON payload, validates ItemAdded/ServerId/ItemType, and gates Jellyfin lookup."
+      },
+      {
+        "id": "f0100d6e-6cc4-4afc-b9c8-9a607e2eb1e1",
+        "name": "Wait for Metadata",
+        "nodeIds": [
+          "554e33f2-fe71-4ec3-a090-3ebf49a187cd",
+          "d5ce7db1-f882-4ca7-bcac-b67f28540a38",
+          "1bb26f49-ef61-4135-8d9c-04dc83055804",
+          "321a1ff8-3d24-4715-883b-a79c377e3bf2",
+          "577ae943-b316-4c08-862e-bb9002e1739f"
+        ],
+        "description": "Bounded poll loop waiting for Jellyfin metadata/artwork before locking the final response."
+      },
+      {
+        "id": "8d4a4c17-b718-4311-9014-041663ea4b33",
+        "name": "Classify & Announce",
+        "nodeIds": [
+          "ce4fb43f-95a2-438c-aec8-f2641c910cd4",
+          "c3a61365-ef48-4c9e-b81b-6b14fd28bd36",
+          "f8c1c447-2da9-413f-8169-5b0ae4960d1e",
+          "a0143a55-b3e1-4ffd-8e59-b03d69f95792"
+        ],
+        "description": "Queries Jellyfin ancestors, classifies into 6 categories, builds rich embed linking to Jellyfin Web, and posts to Discord."
+      }
+    ],
+    "authors": "Chris Tayao",
+    "name": "Version 79870eae",
+    "description": "",
+    "autosaved": true,
+    "createdAt": "2026-12-29T20:15:08.595Z",
+    "updatedAt": "2026-12-29T20:59:31.660Z",
+    "workflowPublishHistory": [
+      {
+        "id": 690,
+        "workflowId": "z5TK88tG5M2vhqSB",
+        "versionId": "79870eae-add5-4b42-bfe1-b5eeffe6fc72",
+        "event": "activated",
+        "userId": "31577cf9-c53d-4d9d-a3be-a40f8759e408",
+        "createdAt": "2026-12-29T20:59:31.437Z"
+      }
+    ]
+  },
+  "parentFolder": {
+    "id": "uJIZyt6YzUC5cTqk",
+    "name": "HomeTheater",
+    "parentFolderId": "uyHY3rqdXA3JHpFC",
+    "createdAt": "2026-12-25T16:54:06.024Z",
+    "updatedAt": "2026-12-25T16:54:06.024Z"
+  }
+}
