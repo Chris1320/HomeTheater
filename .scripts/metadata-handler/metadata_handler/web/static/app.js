@@ -356,6 +356,9 @@
     if (type === "delete_file") {
       return { label: "Delete file", badge: "DELETE", variant: "err", icon: "trash-2" };
     }
+    if (type === "write_audio_tags") {
+      return { label: "Update audio tags", badge: "TAGS", variant: "ok", icon: "tag" };
+    }
     if (type === "write_nfo") {
       const preview = action.xml_preview || "";
       const isNew = preview.includes("--- /dev/null") || !/^-(?!--)/m.test(preview);
@@ -1533,13 +1536,14 @@
         head.append(checkLabel, applyOneBtn);
         li.appendChild(head);
 
-        if (action.action_type === "write_nfo") {
+        if (action.action_type === "write_nfo" || action.action_type === "write_audio_tags") {
           const box = document.createElement("div");
           box.className = "git-diff";
-          if (action.dst) {
+          const targetPath = action.dst || action.src;
+          if (targetPath) {
             const header = document.createElement("div");
             header.className = "git-diff-header";
-            header.textContent = toRelativeDisplayPath(action.dst);
+            header.textContent = toRelativeDisplayPath(targetPath);
             box.appendChild(header);
           }
           if (action.xml_preview) {
@@ -1595,6 +1599,7 @@
       document.getElementById("tags-field-disc-num").value = meta.disc_number ?? "";
       document.getElementById("tags-field-disc-total").value = meta.disc_total ?? "";
       document.getElementById("tags-field-genres").value = (meta.genres || []).join(", ");
+      document.getElementById("tags-field-sync-nfo").checked = true;
       els.tagsDialog.showModal();
     } catch (err) {
       showNotice(err.message, "error");
@@ -1909,6 +1914,7 @@
             path: state.tagsContext.path,
             library_id: state.activeLibId,
             item_id: state.activeItemDetail ? state.activeItemDetail.id : null,
+            sync_nfo: document.getElementById("tags-field-sync-nfo").checked,
             refresh_jellyfin: Boolean(
               state.services && state.services.jellyfin && state.services.jellyfin.configured
             ),

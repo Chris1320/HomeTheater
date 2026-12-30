@@ -29,6 +29,27 @@ _PICARD_ILLEGAL_RE = re.compile(r'[<>:"/\\|?*]')
 _CONTROL_CHARS_RE = re.compile(r"[\x00-\x1f]")
 
 
+def split_semicolon_values(values: list[str]) -> list[str]:
+    """Split `;`-delimited entries, trim whitespace, drop empties, and dedupe case-insensitively."""
+    out: list[str] = []
+    seen: set[str] = set()
+    for raw in values:
+        for part in raw.split(";"):
+            cleaned = part.strip()
+            if not cleaned:
+                continue
+            key = cleaned.lower()
+            if key not in seen:
+                seen.add(key)
+                out.append(cleaned)
+    return out
+
+
+def has_unsplit_semicolon(values: list[str]) -> bool:
+    """Return True if any raw tag value contains an unsplit `;` separator."""
+    return any(";" in entry for entry in values)
+
+
 def _sanitize_picard_component(text: str) -> str:
     """Replace Windows-illegal characters with '_' to match MusicBrainz Picard defaults."""
     s = _PICARD_ILLEGAL_RE.sub("_", text)
@@ -365,6 +386,8 @@ class AudioTagStore:
             raise HandlerError(f"Audio container does not support easy tags: {path}")
 
         typed_tags = tags  # type: ignore[assignment]
+        norm_artists = split_semicolon_values(meta.artists)
+        norm_albumartists = split_semicolon_values(meta.albumartists)
         title_vals = [meta.title] if meta.title.strip() else []
         album_vals = [meta.album] if meta.album.strip() else []
         date_vals = [meta.date] if meta.date.strip() else []
@@ -373,8 +396,8 @@ class AudioTagStore:
 
         if isinstance(tags, ID3):
             _set_id3_frame(typed_tags, "TIT2", TIT2, title_vals)
-            _set_id3_frame(typed_tags, "TPE1", TPE1, meta.artists)
-            _set_id3_frame(typed_tags, "TPE2", TPE2, meta.albumartists)
+            _set_id3_frame(typed_tags, "TPE1", TPE1, norm_artists)
+            _set_id3_frame(typed_tags, "TPE2", TPE2, norm_albumartists)
             _set_id3_frame(typed_tags, "TALB", TALB, album_vals)
             _set_id3_frame(typed_tags, "TDRC", TDRC, date_vals)
             _set_id3_frame(typed_tags, "TYER", TDRC, [])
@@ -383,8 +406,8 @@ class AudioTagStore:
             _set_id3_frame(typed_tags, "TCON", TCON, meta.genres)
         elif isinstance(tags, APEv2):
             _set_or_delete(typed_tags, "Title", title_vals)
-            _set_or_delete(typed_tags, "Artist", meta.artists)
-            _set_or_delete(typed_tags, "Album Artist", meta.albumartists)
+            _set_or_delete(typed_tags, "Artist", norm_artists)
+            _set_or_delete(typed_tags, "Album Artist", norm_albumartists)
             _set_or_delete(typed_tags, "Album", album_vals)
             _set_or_delete(typed_tags, "Date", date_vals)
             _set_or_delete(typed_tags, "Track", track_pair)
@@ -392,8 +415,8 @@ class AudioTagStore:
             _set_or_delete(typed_tags, "Genre", meta.genres)
         elif isinstance(tags, ASFTags):
             _set_or_delete(typed_tags, "Title", title_vals)
-            _set_or_delete(typed_tags, "Author", meta.artists)
-            _set_or_delete(typed_tags, "WM/AlbumArtist", meta.albumartists)
+            _set_or_delete(typed_tags, "Author", norm_artists)
+            _set_or_delete(typed_tags, "WM/AlbumArtist", norm_albumartists)
             _set_or_delete(typed_tags, "WM/AlbumTitle", album_vals)
             _set_or_delete(typed_tags, "WM/Year", date_vals)
             _set_or_delete(typed_tags, "WM/TrackNumber", track_pair)
@@ -401,8 +424,8 @@ class AudioTagStore:
             _set_or_delete(typed_tags, "WM/Genre", meta.genres)
         else:
             _set_or_delete(typed_tags, "title", title_vals)
-            _set_or_delete(typed_tags, "artist", meta.artists)
-            _set_or_delete(typed_tags, "albumartist", meta.albumartists)
+            _set_or_delete(typed_tags, "artist", norm_artists)
+            _set_or_delete(typed_tags, "albumartist", norm_albumartists)
             _set_or_delete(typed_tags, "album", album_vals)
             _set_or_delete(typed_tags, "date", date_vals)
             _set_or_delete(typed_tags, "genre", meta.genres)
@@ -412,6 +435,10 @@ class AudioTagStore:
                 _set_or_delete(typed_tags, "tracknumber", track_pair)
                 _set_or_delete(typed_tags, "discnumber", disc_pair)
             else:
+                if "artists" in typed_tags:
+                    _set_or_delete(typed_tags, "artists", norm_artists)
+                if "albumartists" in typed_tags:
+                    _set_or_delete(typed_tags, "albumartists", norm_albumartists)
                 _set_or_delete(
                     typed_tags,
                     "tracknumber",
@@ -437,7 +464,10 @@ class AudioTagStore:
         if not callable(save):
             raise HandlerError(f"Cannot save tags for {path}")
         try:
-            _ = save()
+            if isinstance(tags, (ID3, EasyID3)):
+                _ = save(v2_version=4)
+            else:
+                _ = save()
         except Exception as exc:
             raise HandlerError(f"Failed to save audio tags to {path}: {exc}") from exc
 
@@ -451,8 +481,8 @@ class AudioTagStore:
           $if($and(%album%,%tracknumber%),$num(%tracknumber%,2) - ,)
           %artist% - %title%
         """
-        artists_clean = [a.strip() for a in meta.artists if a.strip()]
-        albumartists_clean = [a.strip() for a in meta.albumartists if a.strip()]
+        artists_clean = split_semicolon_values(meta.artists)
+        albumartists_clean = split_semicolon_values(meta.albumartists)
         artist_joined = "; ".join(artists_clean)
         title = meta.title.strip()
         if not artist_joined or not title:

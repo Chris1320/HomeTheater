@@ -454,11 +454,15 @@ def create_app(service: LibraryService) -> Flask:
             body = _parse_body()
             raw_path = JsonDecoder.get_req_str(body, "path")
             fields = JsonDecoder.get_object(body, "fields")
+            sync_nfo = JsonDecoder.get_bool(body, "sync_nfo", True)
             refresh = JsonDecoder.get_bool(body, "refresh_jellyfin", False)
             lib_id = JsonDecoder.get_opt_str(body, "library_id")
             item_id = JsonDecoder.get_opt_str(body, "item_id")
             refreshed = service.save_audio_tags(
-                raw_path, fields, refresh_jellyfin=refresh
+                raw_path,
+                fields,
+                sync_nfo=sync_nfo,
+                refresh_jellyfin=refresh,
             )
             payload: dict[str, object] = {
                 "ok": True,

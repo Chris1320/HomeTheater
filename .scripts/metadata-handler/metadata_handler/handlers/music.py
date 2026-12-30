@@ -9,7 +9,12 @@ from typing import final
 
 from loguru import logger
 
-from metadata_handler.audio_tags import AUDIO_EXTENSIONS, AudioTagStore
+from metadata_handler.audio_tags import (
+    AUDIO_EXTENSIONS,
+    AudioTagStore,
+    has_unsplit_semicolon,
+    split_semicolon_values,
+)
 from metadata_handler.handlers.base import (
     IMAGE_EXTENSIONS,
     LibraryHandler,
@@ -21,6 +26,7 @@ from metadata_handler.handlers.base import (
     stable_id,
 )
 from metadata_handler.models import (
+    AudioTagMetadata,
     CollectionItem,
     HandlerError,
     Issue,
@@ -42,6 +48,131 @@ _ARTIST_ARTWORK_SPECS: tuple[tuple[str, str], ...] = (
     ("folder", "folder.jpg"),
     ("logo", "logo.png"),
 )
+
+
+def _dedupe_ci(values: list[str]) -> list[str]:
+    out: list[str] = []
+    seen: set[str] = set()
+    for raw in values:
+        cleaned = raw.strip()
+        if not cleaned:
+            continue
+        key = cleaned.lower()
+        if key not in seen:
+            seen.add(key)
+            out.append(cleaned)
+    return out
+
+
+def aggregate_album_tags(
+    metas: list[AudioTagMetadata],
+    fallback_title: str,
+) -> tuple[str, str, list[str], list[str], list[str]]:
+    """Aggregate (title, year, albumartists, artists, genres) from track tags."""
+    title = ""
+    year = ""
+    raw_albumartists: list[str] = []
+    raw_artists: list[str] = []
+    raw_genres: list[str] = []
+    for meta in metas:
+        if not title and meta.album.strip():
+            title = meta.album.strip()
+        if not year and len(meta.date.strip()) >= 4:
+            year = meta.date.strip()[:4]
+        raw_albumartists.extend(meta.albumartists)
+        raw_artists.extend(meta.artists)
+        raw_genres.extend(meta.genres)
+
+    albumartists = split_semicolon_values(raw_albumartists)
+    artists = split_semicolon_values([*raw_artists, *albumartists])
+    if not albumartists:
+        albumartists = list(artists)
+    genres = _dedupe_ci(raw_genres)
+    return title or fallback_title, year, albumartists, artists, genres
+
+
+def aggregate_artist_genres(metas: list[AudioTagMetadata]) -> list[str]:
+    """Aggregate ordered, case-insensitively deduplicated genres across tracks."""
+    raw: list[str] = []
+    for meta in metas:
+        raw.extend(meta.genres)
+    return _dedupe_ci(raw)
+
+
+def album_nfo_drift(
+    nfo_path: Path,
+    *,
+    title: str,
+    year: str,
+    albumartists: list[str],
+    artists: list[str],
+    genres: list[str],
+) -> list[str]:
+    """Return field names where `album.nfo` differs from normalized audio tags."""
+    try:
+        ex_title, ex_year, ex_albumartists, ex_artists, ex_genres = (
+            NfoStore.read_music_album_fields(nfo_path)
+        )
+    except HandlerError:
+        return []
+    drifted: list[str] = []
+    if title and ex_title != title:
+        drifted.append("title")
+    if year and ex_year != year:
+        drifted.append("year")
+    if albumartists and sorted(v.lower() for v in ex_albumartists) != sorted(
+        v.lower() for v in albumartists
+    ):
+        drifted.append("albumartist")
+    if artists and sorted(v.lower() for v in ex_artists) != sorted(
+        v.lower() for v in artists
+    ):
+        drifted.append("artist")
+    if genres and sorted(v.lower() for v in ex_genres) != sorted(
+        v.lower() for v in genres
+    ):
+        drifted.append("genre")
+    return drifted
+
+
+def artist_nfo_drift(
+    nfo_path: Path,
+    *,
+    name: str,
+    genres: list[str],
+) -> list[str]:
+    """Return field names where `artist.nfo` differs from normalized audio tags."""
+    try:
+        ex_name, ex_genres = NfoStore.read_music_artist_fields(nfo_path)
+    except HandlerError:
+        return []
+    drifted: list[str] = []
+    if name and ex_name != name:
+        drifted.append("name")
+    if genres and sorted(v.lower() for v in ex_genres) != sorted(
+        v.lower() for v in genres
+    ):
+        drifted.append("genre")
+    return drifted
+
+
+def _build_split_tag_diff(
+    old_meta: AudioTagMetadata,
+    new_artists: list[str],
+    new_albumartists: list[str],
+) -> str:
+    lines: list[str] = []
+    if has_unsplit_semicolon(old_meta.artists):
+        for val in old_meta.artists:
+            lines.append(f"-artist: {val}")
+        for val in new_artists:
+            lines.append(f"+artist: {val}")
+    if has_unsplit_semicolon(old_meta.albumartists):
+        for val in old_meta.albumartists:
+            lines.append(f"-albumartist: {val}")
+        for val in new_albumartists:
+            lines.append(f"+albumartist: {val}")
+    return "\n".join(lines)
 
 
 @final
@@ -131,16 +262,23 @@ class MusicHandler(LibraryHandler):
         issues: list[Issue] = []
 
         seasons: list[SeasonGroup] = []
+        staying_metas: list[AudioTagMetadata] = []
         stray_tracks = sorted(
             p
             for p in artist_dir.iterdir()
             if p.is_file() and p.suffix.lower() in AUDIO_EXTENSIONS
         )
         if stray_tracks:
-            units = [
-                self._scan_track(root, item_id, track)[0]
-                for track in stray_tracks
+            stray_entries = [
+                self._scan_track(root, item_id, track) for track in stray_tracks
             ]
+            units = [unit for unit, _ in stray_entries]
+            for unit, meta in stray_entries:
+                if meta is not None and (
+                    not unit.expected_rel_dir
+                    or unit.expected_rel_dir.split("/", 1)[0] == artist_dir.name
+                ):
+                    staying_metas.append(meta)
             seasons.append(
                 SeasonGroup(
                     season_number=0,
@@ -153,7 +291,16 @@ class MusicHandler(LibraryHandler):
         for idx, album_dir in enumerate(
             sorted(p for p in artist_dir.iterdir() if p.is_dir()), start=1
         ):
-            seasons.append(self._scan_album(root, item_id, album_dir, idx))
+            season_group, album_metas = self._scan_album(
+                root, item_id, album_dir, idx
+            )
+            seasons.append(season_group)
+            for unit, meta in zip(season_group.units, album_metas, strict=False):
+                if meta is not None and (
+                    not unit.expected_rel_dir
+                    or unit.expected_rel_dir.split("/", 1)[0] == artist_dir.name
+                ):
+                    staying_metas.append(meta)
 
         all_units = [u for s in seasons for u in s.units]
         has_staying_units = any(
@@ -175,6 +322,23 @@ class MusicHandler(LibraryHandler):
                 )
         elif nfo_path is not None:
             _ = read_nfo_safely(nfo_path, issues, f"{artist_dir.name}/artist.nfo")
+            if has_staying_units:
+                drifted = artist_nfo_drift(
+                    nfo_path,
+                    name=artist_dir.name,
+                    genres=aggregate_artist_genres(staying_metas),
+                )
+                if drifted:
+                    issues.append(
+                        Issue(
+                            code="artist_nfo_out_of_sync",
+                            severity="warning",
+                            message=f"artist.nfo is out of sync with audio tags ({', '.join(drifted)}).",
+                            path=f"{artist_dir.name}/artist.nfo",
+                            fixable=True,
+                            fix_kind="sync_artist_nfo",
+                        )
+                    )
         elif has_staying_units:
             issues.append(
                 Issue(
@@ -223,7 +387,7 @@ class MusicHandler(LibraryHandler):
         item_id: str,
         album_dir: Path,
         index: int,
-    ) -> SeasonGroup:
+    ) -> tuple[SeasonGroup, list[AudioTagMetadata | None]]:
         cover = find_artwork_by_stem(album_dir, "cover") or find_artwork_by_stem(
             album_dir, "folder"
         )
@@ -236,7 +400,7 @@ class MusicHandler(LibraryHandler):
         track_entries = [self._scan_track(root, item_id, track) for track in tracks]
         claimed_lrcs: set[Path] = {
             sc.path
-            for unit, _, _ in track_entries
+            for unit, _ in track_entries
             for sc in unit.sidecars
             if sc.path.suffix.lower() == ".lrc"
         }
@@ -260,11 +424,12 @@ class MusicHandler(LibraryHandler):
                 continue
             candidates = [
                 unit
-                for unit, disc_num, track_num in track_entries
-                if unit.dir_path == lrc_path.parent
+                for unit, meta in track_entries
+                if meta is not None
+                and unit.dir_path == lrc_path.parent
                 and not any(sc.path.suffix.lower() == ".lrc" for sc in unit.sidecars)
-                and track_num == lrc_track
-                and (lrc_disc is None or disc_num == lrc_disc)
+                and meta.track_number == lrc_track
+                and (lrc_disc is None or meta.disc_number == lrc_disc)
             ]
             if len(candidates) == 1:
                 unit = candidates[0]
@@ -288,13 +453,40 @@ class MusicHandler(LibraryHandler):
                     )
                 )
 
-        units = [unit for unit, _, _ in track_entries]
+        units = [unit for unit, _ in track_entries]
+        track_metas_opt: list[AudioTagMetadata | None] = [
+            meta for _, meta in track_entries
+        ]
+        track_metas = [meta for meta in track_metas_opt if meta is not None]
         rel_album = album_dir.relative_to(root.path).as_posix()
         album_issues: list[Issue] = []
         album_nfo = album_dir / "album.nfo"
         nfo_path: Path | None = album_nfo if album_nfo.is_file() else None
         if nfo_path is not None:
             _ = read_nfo_safely(nfo_path, album_issues, f"{rel_album}/album.nfo")
+            if album_dir.name != "[standalone recordings]" and track_metas:
+                exp_title, exp_year, exp_aa, exp_artists, exp_genres = (
+                    aggregate_album_tags(track_metas, album_dir.name)
+                )
+                drifted = album_nfo_drift(
+                    nfo_path,
+                    title=exp_title,
+                    year=exp_year,
+                    albumartists=exp_aa,
+                    artists=exp_artists,
+                    genres=exp_genres,
+                )
+                if drifted:
+                    album_issues.append(
+                        Issue(
+                            code="album_nfo_out_of_sync",
+                            severity="warning",
+                            message=f"album.nfo is out of sync with audio tags ({', '.join(drifted)}).",
+                            path=f"{rel_album}/album.nfo",
+                            fixable=True,
+                            fix_kind="sync_album_nfo",
+                        )
+                    )
         elif album_dir.name != "[standalone recordings]":
             album_issues.append(
                 Issue(
@@ -316,20 +508,23 @@ class MusicHandler(LibraryHandler):
                     fixable=False,
                 )
             )
-        return SeasonGroup(
-            season_number=index,
-            name=album_dir.name,
-            dir_path=album_dir,
-            nfo_path=nfo_path,
-            poster_path=cover,
-            issues=album_issues,
-            units=units,
+        return (
+            SeasonGroup(
+                season_number=index,
+                name=album_dir.name,
+                dir_path=album_dir,
+                nfo_path=nfo_path,
+                poster_path=cover,
+                issues=album_issues,
+                units=units,
+            ),
+            track_metas_opt,
         )
 
     @staticmethod
     def _scan_track(
         root: LibraryRoot, item_id: str, audio_path: Path
-    ) -> tuple[MediaUnit, int | None, int | None]:
+    ) -> tuple[MediaUnit, AudioTagMetadata | None]:
         rel_path = audio_path.relative_to(root.path).as_posix()
         rel_dir = audio_path.parent.relative_to(root.path).as_posix()
         unit_id = make_unit_id(root.id, item_id, rel_path)
@@ -370,7 +565,6 @@ class MusicHandler(LibraryHandler):
                     sidecars=sidecars,
                     issues=issues,
                 ),
-                None,
                 None,
             )
 
@@ -414,6 +608,22 @@ class MusicHandler(LibraryHandler):
                     fixable=False,
                 )
             )
+        if has_unsplit_semicolon(meta.artists) or has_unsplit_semicolon(
+            meta.albumartists
+        ):
+            issues.append(
+                Issue(
+                    code="unsplit_multi_artist_tag",
+                    severity="warning",
+                    message=(
+                        "Embedded multi-artist tag contains ';' in a single value; "
+                        "split into separate values."
+                    ),
+                    path=rel_path,
+                    fixable=True,
+                    fix_kind="split_audio_artist_tags",
+                )
+            )
 
         expected_rel_dir: str | None = None
         expected_stem: str | None = None
@@ -449,8 +659,7 @@ class MusicHandler(LibraryHandler):
                 issues=issues,
                 media_summary=meta.to_media_summary(),
             ),
-            meta.disc_number,
-            meta.track_number,
+            meta,
         )
 
     def build_autofix_actions(
@@ -466,20 +675,73 @@ class MusicHandler(LibraryHandler):
         del context
         actions: list[PlanAction] = []
         warnings: list[str] = []
-        album_nfo_only = fix_kind == "generate_album_nfo"
-        artist_nfo_only = fix_kind == "generate_artist_nfo"
-        orphan_artist_nfo_only = fix_kind == "delete_orphaned_artist_nfo"
+        want_split = fix_kind in (None, "split_audio_artist_tags")
+        want_move = fix_kind in (None, "move_music_track")
+        want_gen_album = fix_kind in (None, "generate_album_nfo")
+        want_sync_album = fix_kind in (None, "sync_album_nfo")
+        want_gen_artist = fix_kind in (None, "generate_artist_nfo")
+        want_sync_artist = fix_kind in (None, "sync_artist_nfo")
+        want_del_orphan = fix_kind in (None, "delete_orphaned_artist_nfo")
         planned_artist_nfos: set[Path] = set()
 
         target_items = [it for it in scan.items if item_id is None or it.id == item_id]
         for item in target_items:
+            staying_metas: list[AudioTagMetadata] = []
             for season in item.seasons:
                 if season_name is not None and season.name != season_name:
                     continue
                 season_target_dirs: set[Path] = set()
+                season_metas: list[AudioTagMetadata] = []
                 for unit in season.units:
                     if unit_id is not None and unit.id != unit_id:
                         continue
+                    unit_meta: AudioTagMetadata | None = None
+                    if unit.video_path is not None:
+                        try:
+                            unit_meta = AudioTagStore.read(unit.video_path)
+                        except HandlerError:
+                            unit_meta = None
+                    if unit_meta is not None:
+                        season_metas.append(unit_meta)
+                        if (
+                            not unit.expected_rel_dir
+                            or unit.expected_rel_dir.split("/", 1)[0] == item.dir_path.name
+                        ):
+                            staying_metas.append(unit_meta)
+                        if want_split and unit.video_path is not None and (
+                            has_unsplit_semicolon(unit_meta.artists)
+                            or has_unsplit_semicolon(unit_meta.albumartists)
+                        ):
+                            new_artists = split_semicolon_values(unit_meta.artists)
+                            new_albumartists = split_semicolon_values(
+                                unit_meta.albumartists
+                            )
+                            normalized = AudioTagMetadata(
+                                path=unit_meta.path,
+                                title=unit_meta.title,
+                                artists=new_artists,
+                                albumartists=new_albumartists,
+                                album=unit_meta.album,
+                                date=unit_meta.date,
+                                track_number=unit_meta.track_number,
+                                track_total=unit_meta.track_total,
+                                disc_number=unit_meta.disc_number,
+                                disc_total=unit_meta.disc_total,
+                                genres=list(unit_meta.genres),
+                            )
+                            actions.append(
+                                PlanAction(
+                                    action_type="write_audio_tags",
+                                    src=str(unit.video_path),
+                                    dst=str(unit.video_path),
+                                    description=f"Split multi-artist tags in {unit.video_path.name}",
+                                    xml_preview=_build_split_tag_diff(
+                                        unit_meta, new_artists, new_albumartists
+                                    ),
+                                    audio_tags=normalized,
+                                    fix_kind="split_audio_artist_tags",
+                                )
+                            )
                     if (
                         unit.video_path is None
                         or not unit.expected_rel_dir
@@ -489,7 +751,7 @@ class MusicHandler(LibraryHandler):
                     target_dir = scan.root.path / unit.expected_rel_dir
                     season_target_dirs.add(target_dir)
                     target_stem = unit.expected_stem
-                    if not album_nfo_only and not artist_nfo_only and not orphan_artist_nfo_only:
+                    if want_move:
                         for sc in unit.sidecars:
                             dst = target_dir / f"{target_stem}{sc.path.suffix}"
                             if sc.path != dst:
@@ -511,14 +773,13 @@ class MusicHandler(LibraryHandler):
                     if len(season_target_dirs) == 1
                     else None
                 )
-
-                if (
-                    not album_nfo_only
-                    and not artist_nfo_only
-                    and not orphan_artist_nfo_only
+                relocating = (
+                    want_move
                     and single_target is not None
                     and single_target != season.dir_path
-                ):
+                )
+
+                if relocating and single_target is not None:
                     if season.nfo_path is not None:
                         dst_nfo = single_target / "album.nfo"
                         if not dst_nfo.exists():
@@ -566,52 +827,81 @@ class MusicHandler(LibraryHandler):
                                 )
 
                 if (
-                    not artist_nfo_only
-                    and not orphan_artist_nfo_only
-                    and season.nfo_path is None
-                    and season.name not in {"[standalone recordings]", "(root)"}
-                    and season.units
+                    season.name not in {"[standalone recordings]", "(root)"}
+                    and season_metas
                 ):
-                    nfo_target_dir = (
-                        season.dir_path
-                        if album_nfo_only
-                        else (single_target if single_target is not None else season.dir_path)
+                    exp_title, exp_year, exp_aa, exp_artists, exp_genres = (
+                        aggregate_album_tags(season_metas, season.name)
                     )
-                    nfo_dst = nfo_target_dir / "album.nfo"
-                    if nfo_dst.exists():
-                        continue
-                    first_meta = None
-                    for unit in season.units:
-                        if unit.video_path is not None:
-                            try:
-                                first_meta = AudioTagStore.read(unit.video_path)
-                                break
-                            except HandlerError:
-                                continue
-                    if first_meta is not None:
-                        album_title = first_meta.album.strip() or season.name
-                        album_year = first_meta.date[:4] if len(first_meta.date) >= 4 else ""
-                        artists = first_meta.albumartists or first_meta.artists
-                        xml = NfoStore.from_music_album(
-                            nfo_dst,
-                            title=album_title,
-                            year=album_year,
-                            albumartists=artists,
-                            genres=first_meta.genres,
+                    if want_gen_album and season.nfo_path is None:
+                        nfo_target_dir = (
+                            single_target
+                            if (relocating and single_target is not None)
+                            else season.dir_path
                         )
-                        actions.append(
-                            PlanAction(
-                                action_type="write_nfo",
-                                src="",
-                                dst=str(nfo_dst),
-                                description=f"Generate album.nfo for '{album_title}'",
-                                xml_preview=NfoStore.diff_preview(nfo_dst, xml),
-                                nfo_content=xml,
-                                fix_kind="generate_album_nfo",
+                        nfo_dst = nfo_target_dir / "album.nfo"
+                        if not nfo_dst.exists():
+                            xml = NfoStore.from_music_album(
+                                nfo_dst,
+                                title=exp_title,
+                                year=exp_year,
+                                albumartists=exp_aa,
+                                genres=exp_genres,
+                                artists=exp_artists,
                             )
+                            actions.append(
+                                PlanAction(
+                                    action_type="write_nfo",
+                                    src="",
+                                    dst=str(nfo_dst),
+                                    description=f"Generate album.nfo for '{exp_title}'",
+                                    xml_preview=NfoStore.diff_preview(nfo_dst, xml),
+                                    nfo_content=xml,
+                                    fix_kind="generate_album_nfo",
+                                )
+                            )
+                    elif want_sync_album and season.nfo_path is not None:
+                        drifted = album_nfo_drift(
+                            season.nfo_path,
+                            title=exp_title,
+                            year=exp_year,
+                            albumartists=exp_aa,
+                            artists=exp_artists,
+                            genres=exp_genres,
                         )
+                        if drifted:
+                            sync_dst = (
+                                single_target / "album.nfo"
+                                if (
+                                    relocating
+                                    and single_target is not None
+                                    and not (single_target / "album.nfo").exists()
+                                )
+                                else season.nfo_path
+                            )
+                            xml = NfoStore.sync_music_album(
+                                season.nfo_path,
+                                title=exp_title,
+                                year=exp_year,
+                                albumartists=exp_aa,
+                                artists=exp_artists,
+                                genres=exp_genres,
+                            )
+                            actions.append(
+                                PlanAction(
+                                    action_type="write_nfo",
+                                    src="",
+                                    dst=str(sync_dst),
+                                    description=f"Sync album.nfo for '{exp_title}' ({', '.join(drifted)})",
+                                    xml_preview=NfoStore.diff_preview(
+                                        season.nfo_path, xml
+                                    ),
+                                    nfo_content=xml,
+                                    fix_kind="sync_album_nfo",
+                                )
+                            )
 
-            if unit_id is None and season_name is None and not album_nfo_only:
+            if unit_id is None and season_name is None:
                 all_units = [u for s in item.seasons for u in s.units]
                 has_staying_units = any(
                     not u.expected_rel_dir
@@ -619,7 +909,7 @@ class MusicHandler(LibraryHandler):
                     for u in all_units
                 )
                 if not all_units:
-                    if item.nfo_path is not None and not artist_nfo_only:
+                    if item.nfo_path is not None and want_del_orphan:
                         actions.append(
                             PlanAction(
                                 action_type="delete_file",
@@ -630,11 +920,7 @@ class MusicHandler(LibraryHandler):
                             )
                         )
                 elif not has_staying_units:
-                    if (
-                        item.nfo_path is not None
-                        and not artist_nfo_only
-                        and not orphan_artist_nfo_only
-                    ):
+                    if item.nfo_path is not None and want_move:
                         actions.append(
                             PlanAction(
                                 action_type="delete_file",
@@ -644,21 +930,13 @@ class MusicHandler(LibraryHandler):
                                 fix_kind="move_music_track",
                             )
                         )
-                elif item.nfo_path is None and not orphan_artist_nfo_only:
+                elif item.nfo_path is None and want_gen_artist:
                     nfo_dst = item.dir_path / "artist.nfo"
                     if not nfo_dst.exists() and nfo_dst not in planned_artist_nfos:
-                        genres_stay: list[str] = []
-                        for u in all_units:
-                            if u.video_path is not None:
-                                try:
-                                    genres_stay = AudioTagStore.read(u.video_path).genres
-                                    break
-                                except HandlerError:
-                                    continue
                         xml = NfoStore.from_music_artist(
                             nfo_dst,
                             name=item.title,
-                            genres=genres_stay,
+                            genres=aggregate_artist_genres(staying_metas),
                         )
                         actions.append(
                             PlanAction(
@@ -672,6 +950,30 @@ class MusicHandler(LibraryHandler):
                             )
                         )
                         planned_artist_nfos.add(nfo_dst)
+                elif item.nfo_path is not None and want_sync_artist:
+                    artist_genres = aggregate_artist_genres(staying_metas)
+                    drifted = artist_nfo_drift(
+                        item.nfo_path,
+                        name=item.title,
+                        genres=artist_genres,
+                    )
+                    if drifted:
+                        xml = NfoStore.sync_music_artist(
+                            item.nfo_path,
+                            name=item.title,
+                            genres=artist_genres,
+                        )
+                        actions.append(
+                            PlanAction(
+                                action_type="write_nfo",
+                                src="",
+                                dst=str(item.nfo_path),
+                                description=f"Sync artist.nfo for '{item.title}' ({', '.join(drifted)})",
+                                xml_preview=NfoStore.diff_preview(item.nfo_path, xml),
+                                nfo_content=xml,
+                                fix_kind="sync_artist_nfo",
+                            )
+                        )
 
         if fix_kind is not None:
             actions = [a for a in actions if a.fix_kind == fix_kind]

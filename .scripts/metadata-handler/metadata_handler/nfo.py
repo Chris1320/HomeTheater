@@ -7,9 +7,24 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import final
 
+from metadata_handler.audio_tags import split_semicolon_values
 from metadata_handler.clients import RadarrMovie, SonarrEpisode, SonarrSeries
 from metadata_handler.models import HandlerError, NfoMetadata
 from metadata_handler.naming import YtDlpMetadata
+
+
+def _dedupe_values(values: list[str]) -> list[str]:
+    out: list[str] = []
+    seen: set[str] = set()
+    for raw in values:
+        cleaned = raw.strip()
+        if not cleaned:
+            continue
+        key = cleaned.lower()
+        if key not in seen:
+            seen.add(key)
+            out.append(cleaned)
+    return out
 
 
 def _child_text(root: ET.Element, tag: str) -> str:
@@ -304,46 +319,159 @@ class NfoStore:
         return NfoStore.build_xml(meta, existing_path=nfo_path)
 
     @staticmethod
+    def read_music_album_fields(
+        nfo_path: Path,
+    ) -> tuple[str, str, list[str], list[str], list[str]]:
+        """Read raw (unsplit) music fields from `album.nfo`."""
+        try:
+            raw_xml = nfo_path.read_text(encoding="utf-8-sig")
+            root = ET.fromstring(raw_xml)
+        except (OSError, ET.ParseError) as exc:
+            raise HandlerError(f"Failed to read NFO {nfo_path}: {exc}") from exc
+        title = _child_text(root, "title")
+        year = _child_text(root, "year")
+        albumartists = [
+            el.text.strip()
+            for el in root.findall("albumartist")
+            if el.text and el.text.strip()
+        ]
+        artists = [
+            el.text.strip()
+            for el in root.findall("artist")
+            if el.text and el.text.strip()
+        ]
+        genres = [
+            el.text.strip()
+            for el in root.findall("genre")
+            if el.text and el.text.strip()
+        ]
+        return title, year, albumartists, artists, genres
+
+    @staticmethod
+    def sync_music_album(
+        nfo_path: Path,
+        *,
+        title: str,
+        year: str,
+        albumartists: list[str],
+        artists: list[str],
+        genres: list[str],
+    ) -> str:
+        """Update overlapping album fields from audio tags while preserving Jellyfin XML."""
+        root: ET.Element
+        if nfo_path.is_file():
+            try:
+                existing_raw = nfo_path.read_text(encoding="utf-8-sig")
+                root = ET.fromstring(existing_raw)
+            except (OSError, ET.ParseError):
+                root = ET.Element("album")
+                _set_or_create(root, "lockdata", "false")
+        else:
+            root = ET.Element("album")
+            _set_or_create(root, "lockdata", "false")
+
+        if title.strip():
+            _set_or_create(root, "title", title.strip())
+        if year.strip():
+            _set_or_create(root, "year", year.strip())
+
+        norm_albumartists = split_semicolon_values(albumartists)
+        if norm_albumartists:
+            for existing in list(root.findall("albumartist")):
+                root.remove(existing)
+            for name in norm_albumartists:
+                el = ET.SubElement(root, "albumartist")
+                el.text = name
+
+        norm_artists = split_semicolon_values(artists)
+        if norm_artists:
+            for existing in list(root.findall("artist")):
+                root.remove(existing)
+            for name in norm_artists:
+                el = ET.SubElement(root, "artist")
+                el.text = name
+
+        norm_genres = _dedupe_values(genres)
+        if norm_genres:
+            for existing in list(root.findall("genre")):
+                root.remove(existing)
+            for genre in norm_genres:
+                el = ET.SubElement(root, "genre")
+                el.text = genre
+
+        return _serialize_tree(root)
+
+    @staticmethod
     def from_music_album(
         nfo_path: Path,
         title: str,
         year: str,
         albumartists: list[str],
         genres: list[str],
+        *,
+        artists: list[str] | None = None,
     ) -> str:
-        meta = NfoMetadata(
-            path=nfo_path,
-            root_tag="album",
+        return NfoStore.sync_music_album(
+            nfo_path,
             title=title,
             year=year,
+            albumartists=albumartists,
+            artists=artists if artists is not None else albumartists,
             genres=genres,
-            lockdata=False,
         )
-        base_xml = NfoStore.build_xml(meta, existing_path=nfo_path)
-        root = ET.fromstring(base_xml)
-        existing_albumartists = {
-            el.text.strip().lower()
-            for el in root.findall("albumartist")
+
+    @staticmethod
+    def read_music_artist_fields(nfo_path: Path) -> tuple[str, list[str]]:
+        """Read raw music fields from `artist.nfo`."""
+        try:
+            raw_xml = nfo_path.read_text(encoding="utf-8-sig")
+            root = ET.fromstring(raw_xml)
+        except (OSError, ET.ParseError) as exc:
+            raise HandlerError(f"Failed to read NFO {nfo_path}: {exc}") from exc
+        name = _child_text(root, "name") or _child_text(root, "title")
+        genres = [
+            el.text.strip()
+            for el in root.findall("genre")
             if el.text and el.text.strip()
-        }
-        existing_artists = {
-            el.text.strip().lower()
-            for el in root.findall("artist")
-            if el.text and el.text.strip()
-        }
-        for name in albumartists:
-            cleaned = name.strip()
-            if not cleaned:
-                continue
-            key = cleaned.lower()
-            if key not in existing_albumartists:
-                el = ET.SubElement(root, "albumartist")
-                el.text = cleaned
-                existing_albumartists.add(key)
-            if key not in existing_artists:
-                el = ET.SubElement(root, "artist")
-                el.text = cleaned
-                existing_artists.add(key)
+        ]
+        return name, genres
+
+    @staticmethod
+    def sync_music_artist(
+        nfo_path: Path,
+        *,
+        name: str,
+        genres: list[str],
+    ) -> str:
+        """Update overlapping artist fields from audio tags while preserving Jellyfin XML."""
+        root: ET.Element
+        is_new = False
+        if nfo_path.is_file():
+            try:
+                existing_raw = nfo_path.read_text(encoding="utf-8-sig")
+                root = ET.fromstring(existing_raw)
+            except (OSError, ET.ParseError):
+                root = ET.Element("artist")
+                _set_or_create(root, "lockdata", "false")
+                is_new = True
+        else:
+            root = ET.Element("artist")
+            _set_or_create(root, "lockdata", "false")
+            is_new = True
+
+        if name.strip():
+            _set_or_create(root, "name", name.strip())
+            if is_new or root.find("title") is not None:
+                _set_or_create(root, "title", name.strip())
+
+        norm_genres = _dedupe_values(genres)
+        if norm_genres:
+            for existing in list(root.findall("genre")):
+                root.remove(existing)
+            for genre in norm_genres:
+                el = ET.SubElement(root, "genre")
+                el.text = genre
+
         return _serialize_tree(root)
 
     @staticmethod
@@ -352,11 +480,8 @@ class NfoStore:
         name: str,
         genres: list[str] | None = None,
     ) -> str:
-        meta = NfoMetadata(
-            path=nfo_path,
-            root_tag="artist",
-            title=name,
+        return NfoStore.sync_music_artist(
+            nfo_path,
+            name=name,
             genres=list(genres or ()),
-            lockdata=False,
         )
-        return NfoStore.build_xml(meta, existing_path=nfo_path)

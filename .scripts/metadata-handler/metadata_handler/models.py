@@ -26,6 +26,7 @@ ActionType = Literal[
     "move_file",
     "rename_bundle",
     "write_nfo",
+    "write_audio_tags",
     "delete_file",
     "sync_sonarr_path",
     "sync_radarr_path",
@@ -417,6 +418,7 @@ class PlanAction:
     description: str
     xml_preview: str = ""
     nfo_content: str = ""
+    audio_tags: AudioTagMetadata | None = None
     remote_id: int | None = None
     remote_new_path: str = ""
     fix_kind: str = ""

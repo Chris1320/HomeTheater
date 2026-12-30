@@ -9,6 +9,7 @@ from typing import final
 
 from loguru import logger
 
+from metadata_handler.audio_tags import AudioTagStore
 from metadata_handler.clients import JellyfinClient, RadarrClient, SonarrClient
 from metadata_handler.handlers.base import build_bundle_rename_actions
 from metadata_handler.models import (
@@ -143,7 +144,10 @@ class FixExecutor:
         arr_synced: list[str] = []
         old_dirs: list[Path] = []
 
-        # Order: deletes -> file moves -> dir renames -> NFO writes -> remote syncs
+        # Order: audio tags -> deletes -> file moves -> dir renames -> NFO writes -> remote syncs
+        ordered_audio_tags = [
+            a for a in plan.actions if a.action_type == "write_audio_tags"
+        ]
         ordered_files = [
             a for a in plan.actions if a.action_type in {"delete_file", "move_file"}
         ]
@@ -159,13 +163,36 @@ class FixExecutor:
         ordered_dirs.sort(key=lambda a: len(Path(a.src).parts), reverse=True)
 
         total_steps = (
-            len(ordered_files)
+            len(ordered_audio_tags)
+            + len(ordered_files)
             + len(ordered_dirs)
             + len(ordered_nfos)
             + len(ordered_syncs)
             + (1 if refresh_jellyfin and self.jellyfin is not None else 0)
         )
         done = 0
+
+        for action in ordered_audio_tags:
+            if on_progress is not None:
+                on_progress(
+                    ProgressEvent(
+                        phase="apply",
+                        message=action.description,
+                        current=done,
+                        total=total_steps,
+                    )
+                )
+            try:
+                if action.audio_tags is None:
+                    raise HandlerError("Missing audio tag payload.")
+                target = Path(action.dst or action.src)
+                AudioTagStore.write(target, action.audio_tags)
+                logger.info("WRITE AUDIO TAGS {}", target)
+                applied += 1
+            except (OSError, HandlerError) as exc:
+                logger.error("Action failed ({}): {}", action.description, exc)
+                errors.append(f"{action.description}: {exc}")
+            done += 1
 
         for action in ordered_files:
             if on_progress is not None:

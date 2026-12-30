@@ -22,6 +22,10 @@ from metadata_handler.clients import (
 from metadata_handler.config import AppConfig
 from metadata_handler.handlers import HandlerRegistry, ScanContext
 from metadata_handler.handlers.base import compute_scan_counts, load_ytdlp_info
+from metadata_handler.handlers.music import (
+    aggregate_album_tags,
+    aggregate_artist_genres,
+)
 from metadata_handler.models import (
     AudioTagMetadata,
     CollectionItem,
@@ -942,6 +946,7 @@ class LibraryService:
         raw_path: str,
         fields: dict[str, object],
         *,
+        sync_nfo: bool = True,
         refresh_jellyfin: bool = False,
     ) -> bool:
         path = self.validate_path_in_libraries(raw_path)
@@ -985,10 +990,68 @@ class LibraryService:
         )
         AudioTagStore.write(path, meta)
         logger.info("Saved audio tags: {}", path)
+        if sync_nfo:
+            self._sync_music_nfos_for_track(path)
         if refresh_jellyfin and self.jellyfin is not None:
             self.jellyfin.refresh_library()
             return True
         return False
+
+    def _sync_music_nfos_for_track(self, track_path: Path) -> None:
+        album_dir = track_path.parent
+        album_nfo = album_dir / "album.nfo"
+        if album_nfo.is_file() and album_dir.name != "[standalone recordings]":
+            album_metas: list[AudioTagMetadata] = []
+            for entry in sorted(album_dir.rglob("*")):
+                if entry.is_file() and entry.suffix.lower() in AUDIO_EXTENSIONS:
+                    try:
+                        album_metas.append(AudioTagStore.read(entry))
+                    except HandlerError:
+                        continue
+            if album_metas:
+                title, year, albumartists, artists, genres = aggregate_album_tags(
+                    album_metas, album_dir.name
+                )
+                xml = NfoStore.sync_music_album(
+                    album_nfo,
+                    title=title,
+                    year=year,
+                    albumartists=albumartists,
+                    artists=artists,
+                    genres=genres,
+                )
+                NfoStore.write_raw(album_nfo, xml)
+                logger.info("Auto-synced album.nfo from audio tags: {}", album_nfo)
+
+        artist_dir = album_dir.parent
+        artist_nfo = artist_dir / "artist.nfo"
+        if not artist_nfo.is_file():
+            return
+        artist_resolved = artist_dir.resolve()
+        in_music_root = any(
+            lib.media_type == "music" and lib.path.resolve() in artist_resolved.parents
+            for lib in self.config.libraries
+        )
+        if not in_music_root:
+            return
+        staying_metas: list[AudioTagMetadata] = []
+        for entry in sorted(artist_dir.rglob("*")):
+            if entry.is_file() and entry.suffix.lower() in AUDIO_EXTENSIONS:
+                try:
+                    t_meta = AudioTagStore.read(entry)
+                except HandlerError:
+                    continue
+                rendered = AudioTagStore.render_picard_rel_path(t_meta)
+                if rendered is None or rendered[0] == artist_dir.name:
+                    staying_metas.append(t_meta)
+        if staying_metas:
+            xml = NfoStore.sync_music_artist(
+                artist_nfo,
+                name=artist_dir.name,
+                genres=aggregate_artist_genres(staying_metas),
+            )
+            NfoStore.write_raw(artist_nfo, xml)
+            logger.info("Auto-synced artist.nfo from audio tags: {}", artist_nfo)
 
     def refresh_jellyfin(self) -> None:
         if self.jellyfin is None:
