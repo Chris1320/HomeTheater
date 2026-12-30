@@ -124,8 +124,14 @@ def album_nfo_drift(
         v.lower() for v in albumartists
     ):
         drifted.append("albumartist")
-    if artists and sorted(v.lower() for v in ex_artists) != sorted(
-        v.lower() for v in artists
+    artists_same_as_albumartists = sorted(v.lower() for v in artists) == sorted(
+        v.lower() for v in albumartists
+    )
+    if (
+        artists
+        and (ex_artists or not artists_same_as_albumartists)
+        and sorted(v.lower() for v in ex_artists)
+        != sorted(v.lower() for v in artists)
     ):
         drifted.append("artist")
     if genres and sorted(v.lower() for v in ex_genres) != sorted(

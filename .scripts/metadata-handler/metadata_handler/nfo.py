@@ -34,6 +34,36 @@ def _child_text(root: ET.Element, tag: str) -> str:
     return node.text.strip()
 
 
+def _replace_tag_values(
+    root: ET.Element,
+    tag: str,
+    values: list[str],
+    *,
+    after_tag: str | None = None,
+) -> None:
+    """Replace repeated child elements in place without reordering when unchanged."""
+    existing = list(root.findall(tag))
+    existing_values = [el.text.strip() if el.text else "" for el in existing]
+    if existing_values == values:
+        return
+
+    children = list(root)
+    if existing:
+        insert_at = children.index(existing[0])
+    elif after_tag is not None:
+        after_indices = [idx for idx, el in enumerate(children) if el.tag == after_tag]
+        insert_at = (after_indices[-1] + 1) if after_indices else len(children)
+    else:
+        insert_at = len(children)
+
+    for el in existing:
+        root.remove(el)
+    for offset, value in enumerate(values):
+        node = ET.Element(tag)
+        node.text = value
+        root.insert(insert_at + offset, node)
+
+
 def _set_or_create(root: ET.Element, tag: str, value: str) -> None:
     node = root.find(tag)
     if value == "":
@@ -207,17 +237,18 @@ class NfoStore:
         old_lines: list[str] = []
         if path.is_file():
             try:
-                old_lines = path.read_text(encoding="utf-8-sig").splitlines(keepends=True)
+                old_lines = path.read_text(encoding="utf-8-sig").splitlines()
             except OSError:
                 old_lines = []
-        new_lines = new_xml.splitlines(keepends=True)
+        new_lines = new_xml.splitlines()
         diff = difflib.unified_diff(
             old_lines,
             new_lines,
             fromfile=f"a/{path.name}",
             tofile=f"b/{path.name}",
+            lineterm="",
         )
-        return "".join(diff)
+        return "\n".join(diff)
 
     @staticmethod
     def update_episode_numbers(
@@ -377,27 +408,22 @@ class NfoStore:
 
         norm_albumartists = split_semicolon_values(albumartists)
         if norm_albumartists:
-            for existing in list(root.findall("albumartist")):
-                root.remove(existing)
-            for name in norm_albumartists:
-                el = ET.SubElement(root, "albumartist")
-                el.text = name
+            _replace_tag_values(root, "albumartist", norm_albumartists)
 
         norm_artists = split_semicolon_values(artists)
-        if norm_artists:
-            for existing in list(root.findall("artist")):
-                root.remove(existing)
-            for name in norm_artists:
-                el = ET.SubElement(root, "artist")
-                el.text = name
+        artists_same_as_albumartists = sorted(v.lower() for v in norm_artists) == sorted(
+            v.lower() for v in norm_albumartists
+        )
+        if norm_artists and (
+            root.findall("artist") or not artists_same_as_albumartists
+        ):
+            _replace_tag_values(
+                root, "artist", norm_artists, after_tag="albumartist"
+            )
 
         norm_genres = _dedupe_values(genres)
         if norm_genres:
-            for existing in list(root.findall("genre")):
-                root.remove(existing)
-            for genre in norm_genres:
-                el = ET.SubElement(root, "genre")
-                el.text = genre
+            _replace_tag_values(root, "genre", norm_genres)
 
         return _serialize_tree(root)
 
@@ -466,11 +492,7 @@ class NfoStore:
 
         norm_genres = _dedupe_values(genres)
         if norm_genres:
-            for existing in list(root.findall("genre")):
-                root.remove(existing)
-            for genre in norm_genres:
-                el = ET.SubElement(root, "genre")
-                el.text = genre
+            _replace_tag_values(root, "genre", norm_genres)
 
         return _serialize_tree(root)
 
