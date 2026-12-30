@@ -122,6 +122,14 @@ class RadarrHandler(LibraryHandler):
         compute_scan_counts(result)
         return result
 
+    def scan_item(
+        self,
+        root: LibraryRoot,
+        item_dir: Path,
+        context: ScanContext,
+    ) -> CollectionItem:
+        return self._scan_movie(root, item_dir, context)
+
     def _scan_movie(
         self,
         root: LibraryRoot,

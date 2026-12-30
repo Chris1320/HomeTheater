@@ -15,6 +15,8 @@
     nfoContext: { path: "", rootTag: "movie", itemId: null, unitId: null, mode: "structured" },
     tagsContext: { path: "" },
     renameContext: { itemId: null, unitId: null },
+    scanningAll: false,
+    busy: false,
   };
 
   const els = {
@@ -185,13 +187,18 @@
     els.progressTrack.setAttribute("aria-valuenow", "0");
   }
 
-  function setBusy(isBusy) {
-    els.btnRescanAll.disabled = isBusy;
-    els.btnRescanLib.disabled = isBusy || !state.activeLibId;
-    els.btnFixLib.disabled = isBusy || !state.activeLibId;
+  function updateActionButtons() {
+    els.btnRescanAll.disabled = state.busy || state.scanningAll;
+    els.btnRescanLib.disabled = state.busy || state.scanningAll || !state.activeLibId;
+    els.btnFixLib.disabled = state.busy || !state.activeLibId;
   }
 
-  async function streamPost(url, payload, onProgress) {
+  function setBusy(isBusy) {
+    state.busy = isBusy;
+    updateActionButtons();
+  }
+
+  async function streamPost(url, payload, onProgress, onEvent = null) {
     const res = await fetch(url, {
       method: "POST",
       cache: "no-store",
@@ -238,6 +245,8 @@
         donePayload = data;
       } else if (eventName === "error") {
         streamError = new Error(data.error || "Stream failed.");
+      } else if (onEvent) {
+        onEvent(eventName, data);
       }
     };
 
@@ -593,11 +602,16 @@
       const li = document.createElement("li");
       const btn = document.createElement("button");
       const active = lib.id === state.activeLibId;
+      const isScanned = Boolean(lib.scanned_at);
+      const isDisabled = !isScanned && state.scanningAll;
       btn.type = "button";
+      btn.disabled = isDisabled;
       btn.className =
         "w-full text-left rounded-xl p-2.5 border transition flex flex-col gap-2 " +
         (active
           ? "bg-indigo-500/15 border-indigo-400/50 text-white shadow-inner"
+          : isDisabled
+          ? "bg-transparent border-transparent text-slate-400 opacity-60 cursor-wait"
           : "bg-transparent border-transparent hover:bg-slate-800/70 text-slate-200");
       btn.addEventListener("click", () => selectLibrary(lib.id));
 
@@ -616,9 +630,19 @@
 
       const counts = document.createElement("div");
       counts.className = "flex flex-wrap gap-1.5 pl-6";
-      if (lib.error_count > 0) counts.appendChild(makePill(`${lib.error_count} err`, "err"));
-      if (lib.warning_count > 0) counts.appendChild(makePill(`${lib.warning_count} warn`, "warn"));
-      counts.appendChild(makePill(`${lib.healthy_count}/${lib.item_count} ok`, "ok"));
+      if (!isScanned) {
+        counts.appendChild(
+          makePill(
+            state.scanningAll ? "Scanning..." : "Not scanned",
+            state.scanningAll ? "info" : "neutral",
+            state.scanningAll ? "loader-2" : "clock"
+          )
+        );
+      } else {
+        if (lib.error_count > 0) counts.appendChild(makePill(`${lib.error_count} err`, "err"));
+        if (lib.warning_count > 0) counts.appendChild(makePill(`${lib.warning_count} warn`, "warn"));
+        counts.appendChild(makePill(`${lib.healthy_count}/${lib.item_count} ok`, "ok"));
+      }
 
       btn.append(top, counts);
       li.appendChild(btn);
@@ -842,6 +866,15 @@
       actions.appendChild(renBtn);
     }
 
+    const reloadUnitBtn = document.createElement("button");
+    reloadUnitBtn.type = "button";
+    reloadUnitBtn.className = "inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-semibold text-slate-200 transition";
+    reloadUnitBtn.append(makeIcon("rotate-cw", "w-3.5 h-3.5"), document.createTextNode("Reload"));
+    reloadUnitBtn.addEventListener("click", () =>
+      reloadItem(item.id, { label: unit.title, refreshRemote: false })
+    );
+    actions.appendChild(reloadUnitBtn);
+
     if (item.media_type === "music") {
       const tagsBtn = document.createElement("button");
       tagsBtn.type = "button";
@@ -958,6 +991,15 @@
 
     const btnWrap = document.createElement("div");
     btnWrap.className = "flex flex-wrap items-center gap-2 shrink-0";
+    const reloadBtn = document.createElement("button");
+    reloadBtn.type = "button";
+    reloadBtn.className = "inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-semibold text-slate-200 transition";
+    reloadBtn.append(makeIcon("rotate-cw", "w-3.5 h-3.5"), document.createTextNode("Reload"));
+    reloadBtn.addEventListener("click", () =>
+      reloadItem(item.id, { label: item.title, refreshRemote: true })
+    );
+    btnWrap.appendChild(reloadBtn);
+
     const fixBtn = document.createElement("button");
     fixBtn.type = "button";
     fixBtn.className = "inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-xs font-semibold text-white shadow-lg shadow-emerald-950/40 transition";
@@ -1101,6 +1143,17 @@
             )
           );
           seasonActions.appendChild(seasonNfoBtn);
+          const reloadSeasonBtn = document.createElement("button");
+          reloadSeasonBtn.type = "button";
+          reloadSeasonBtn.className = "inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-semibold text-slate-200 transition";
+          reloadSeasonBtn.append(
+            makeIcon("rotate-cw", "w-3.5 h-3.5"),
+            document.createTextNode(isMusic ? "Reload album" : "Reload season")
+          );
+          reloadSeasonBtn.addEventListener("click", () =>
+            reloadItem(item.id, { label: season.name, refreshRemote: false })
+          );
+          seasonActions.appendChild(reloadSeasonBtn);
           det.appendChild(seasonActions);
         }
 
@@ -1138,6 +1191,59 @@
     refreshIcons();
   }
 
+  function handleLibraryDoneEvent(data) {
+    if (data && data.services) {
+      state.services = data.services;
+      renderServices();
+    }
+    if (data && data.libraries) {
+      state.libraries = data.libraries;
+      renderLibraries();
+    }
+    if (!state.activeLibId && data && data.library && data.library.id) {
+      selectLibrary(data.library.id).catch((err) => showNotice(err.message, "error"));
+      return;
+    }
+    if (state.activeLibId && data && data.library && data.library.id === state.activeLibId) {
+      const prevItem = state.activeItemDetail;
+      api(`/api/libraries/${encodeURIComponent(state.activeLibId)}`)
+        .then((detail) => {
+          if (state.activeLibId !== detail.id) return;
+          state.activeLibDetail = detail;
+          els.activeLibTitle.textContent = detail.name;
+          els.activeLibPath.textContent = detail.path;
+          updateActionButtons();
+          renderLibraryStats(detail);
+          renderItems();
+          const matchedId = findMatchingItemId(detail, prevItem);
+          if (matchedId && state.activeItemDetail && state.activeItemDetail.id === prevItem.id) {
+            return selectItem(matchedId);
+          }
+          return undefined;
+        })
+        .catch((err) => showNotice(err.message, "error"));
+    }
+  }
+
+  async function reloadItem(itemId, { label = "item", refreshRemote = false } = {}) {
+    if (!state.activeLibId || !itemId) return;
+    const prevItem = state.activeItemDetail;
+    try {
+      const res = await api("/api/rescan/item", {
+        method: "POST",
+        body: JSON.stringify({
+          library_id: state.activeLibId,
+          item_id: itemId,
+          refresh_remote: refreshRemote,
+        }),
+      });
+      await applyRefreshedState(res, prevItem);
+      showNotice(`Reloaded ${label}.`, "ok");
+    } catch (err) {
+      showNotice(err.message, "error");
+    }
+  }
+
   async function loadState() {
     const isInitial = !state.activeLibId;
     const data = await api(isInitial ? "/api/state?lazy=1" : "/api/state");
@@ -1146,10 +1252,19 @@
     renderServices();
     renderLibraries();
     if (isInitial && data.needs_scan) {
-      setBusy(true);
+      state.scanningAll = true;
+      updateActionButtons();
+      renderLibraries();
       showProgress({ phase: "scan", message: "Starting initial library scan...", current: 0, total: 0 });
       try {
-        const res = await streamPost("/api/rescan/stream", { only_unscanned: true }, showProgress);
+        const res = await streamPost(
+          "/api/rescan/stream",
+          { only_unscanned: true },
+          showProgress,
+          (eventName, eventData) => {
+            if (eventName === "library_done") handleLibraryDoneEvent(eventData);
+          }
+        );
         if (res.services) {
           state.services = res.services;
           renderServices();
@@ -1159,8 +1274,10 @@
           renderLibraries();
         }
       } finally {
+        state.scanningAll = false;
         hideProgress();
-        setBusy(false);
+        updateActionButtons();
+        renderLibraries();
       }
     }
     if (!state.activeLibId && state.libraries.length > 0) {
@@ -1171,12 +1288,12 @@
   async function selectLibrary(libId) {
     state.activeLibId = libId;
     state.activeItemDetail = null;
+    updateActionButtons();
     const detail = await api(`/api/libraries/${encodeURIComponent(libId)}`);
     state.activeLibDetail = detail;
     els.activeLibTitle.textContent = detail.name;
     els.activeLibPath.textContent = detail.path;
-    els.btnRescanLib.disabled = false;
-    els.btnFixLib.disabled = false;
+    updateActionButtons();
     renderLibraries();
     renderLibraryStats(detail);
     renderItems();
@@ -1233,6 +1350,13 @@
       renderLibraries();
       renderLibraryStats(detail);
       renderItems();
+    }
+
+    if (payload && payload.item && payload.library && payload.library.id === state.activeLibId) {
+      state.activeItemDetail = payload.item;
+      renderItems();
+      renderDetail();
+      return payload.item.id;
     }
 
     const matchedId = findMatchingItemId(state.activeLibDetail, prevItem);
@@ -1585,17 +1709,28 @@
   function bindEvents() {
     els.btnRescanAll.addEventListener("click", async () => {
       const prevItem = state.activeItemDetail;
-      setBusy(true);
+      state.scanningAll = true;
+      updateActionButtons();
+      renderLibraries();
       showProgress({ phase: "scan", message: "Rescanning all libraries...", current: 0, total: 0 });
       try {
-        const res = await streamPost("/api/rescan/stream", {}, showProgress);
+        const res = await streamPost(
+          "/api/rescan/stream",
+          {},
+          showProgress,
+          (eventName, eventData) => {
+            if (eventName === "library_done") handleLibraryDoneEvent(eventData);
+          }
+        );
         await applyRefreshedState(res, prevItem);
         showNotice("Rescanned all libraries.", "ok");
       } catch (err) {
         showNotice(err.message, "error");
       } finally {
+        state.scanningAll = false;
         hideProgress();
-        setBusy(false);
+        updateActionButtons();
+        renderLibraries();
       }
     });
 
@@ -1749,6 +1884,7 @@
           body: JSON.stringify({
             ...payload,
             library_id: state.activeLibId,
+            item_id: state.activeItemDetail ? state.activeItemDetail.id : null,
             refresh_jellyfin: Boolean(
               state.services && state.services.jellyfin && state.services.jellyfin.configured
             ),
@@ -1772,6 +1908,7 @@
           body: JSON.stringify({
             path: state.tagsContext.path,
             library_id: state.activeLibId,
+            item_id: state.activeItemDetail ? state.activeItemDetail.id : null,
             refresh_jellyfin: Boolean(
               state.services && state.services.jellyfin && state.services.jellyfin.configured
             ),

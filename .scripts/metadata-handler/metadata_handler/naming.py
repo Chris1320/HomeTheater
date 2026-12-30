@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 import shutil
 import subprocess
+import threading
 import unicodedata
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -201,10 +202,14 @@ class MediaProber:
 
     use_ffprobe: bool
     _warned_missing_ffprobe: bool
+    _cache_lock: threading.Lock
+    _ffprobe_cache: dict[tuple[str, int, int], list[dict[str, object]]]
 
     def __init__(self, use_ffprobe: bool = True) -> None:
         self.use_ffprobe = use_ffprobe
         self._warned_missing_ffprobe = False
+        self._cache_lock = threading.Lock()
+        self._ffprobe_cache = {}
 
     @staticmethod
     def normalize_video_codec(codec: str | None) -> str:
@@ -425,36 +430,52 @@ class MediaProber:
                 self._warned_missing_ffprobe = True
             return result
 
-        logger.debug("Probing media file with ffprobe: {}", video_path)
+        cache_key: tuple[str, int, int] | None = None
         try:
-            proc = subprocess.run(
-                [
-                    ffprobe,
-                    "-v",
-                    "error",
-                    "-print_format",
-                    "json",
-                    "-show_streams",
-                    str(video_path),
-                ],
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                check=False,
-            )
-            if proc.returncode != 0 or not proc.stdout.strip():
-                logger.debug(
-                    "ffprobe returned exit code {} for {}",
-                    proc.returncode,
-                    video_path,
+            st = video_path.stat()
+            cache_key = (str(video_path), st.st_mtime_ns, st.st_size)
+        except OSError:
+            cache_key = None
+
+        streams: list[dict[str, object]] | None = None
+        if cache_key is not None:
+            with self._cache_lock:
+                streams = self._ffprobe_cache.get(cache_key)
+
+        if streams is None:
+            logger.debug("Probing media file with ffprobe: {}", video_path)
+            try:
+                proc = subprocess.run(
+                    [
+                        ffprobe,
+                        "-v",
+                        "error",
+                        "-print_format",
+                        "json",
+                        "-show_streams",
+                        str(video_path),
+                    ],
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    check=False,
                 )
+                if proc.returncode != 0 or not proc.stdout.strip():
+                    logger.debug(
+                        "ffprobe returned exit code {} for {}",
+                        proc.returncode,
+                        video_path,
+                    )
+                    return result
+                parsed = JsonDecoder.parse_object(proc.stdout)
+                streams = JsonDecoder.get_object_list(parsed, "streams")
+            except (OSError, PayloadError) as exc:
+                logger.debug("ffprobe failed for {}: {}", video_path, exc)
                 return result
-            parsed = JsonDecoder.parse_object(proc.stdout)
-            streams = JsonDecoder.get_object_list(parsed, "streams")
-        except (OSError, PayloadError) as exc:
-            logger.debug("ffprobe failed for {}: {}", video_path, exc)
-            return result
+            if cache_key is not None:
+                with self._cache_lock:
+                    self._ffprobe_cache[cache_key] = streams
 
         video_stream: dict[str, object] | None = None
         audio_streams: list[dict[str, object]] = []

@@ -23,6 +23,7 @@ from metadata_handler.clients import JsonDecoder
 from metadata_handler.handlers.base import IMAGE_EXTENSIONS
 from metadata_handler.models import (
     HandlerError,
+    LibraryScan,
     PayloadError,
     ProgressCallback,
     ProgressEvent,
@@ -44,17 +45,23 @@ def _err(message: str, status: int = 400) -> tuple[Response, int]:
     return jsonify({"error": message}), status
 
 
+EventEmitter = Callable[[str, dict[str, object]], None]
+
+
 def _sse_response(
-    worker: Callable[[ProgressCallback], dict[str, object]],
+    worker: Callable[[ProgressCallback, EventEmitter], dict[str, object]],
 ) -> Response:
     q: queue.Queue[tuple[str, dict[str, object]]] = queue.Queue()
 
     def on_progress(event: ProgressEvent) -> None:
         q.put(("progress", event.to_dict()))
 
+    def emit_event(event_name: str, data: dict[str, object]) -> None:
+        q.put((event_name, data))
+
     def runner() -> None:
         try:
-            payload = worker(on_progress)
+            payload = worker(on_progress, emit_event)
             q.put(("done", payload))
         except (HandlerError, PayloadError) as exc:
             logger.warning("Stream error: {}", exc)
@@ -139,27 +146,69 @@ def create_app(service: LibraryService) -> Flask:
         except (HandlerError, PayloadError) as exc:
             return _err(str(exc), 400)
 
-        def run(on_progress: ProgressCallback) -> dict[str, object]:
+        def run(
+            on_progress: ProgressCallback, emit_event: EventEmitter
+        ) -> dict[str, object]:
             if lib_id:
                 scan = service.rescan_library(lib_id, on_progress=on_progress)
                 return {
                     "services": service.service_status(),
-                    "libraries": service.get_all_summaries(),
+                    "libraries": service.get_cached_summaries(),
                     "library": scan.to_detail_dict(),
                     "rescanned": scan.to_summary_dict(),
                 }
             if only_unscanned and service.has_all_scans():
                 return {
                     "services": service.service_status(),
-                    "libraries": service.get_all_summaries(),
+                    "libraries": service.get_cached_summaries(),
                 }
-            _ = service.rescan_all(on_progress=on_progress)
+
+            def on_library_done(scan: LibraryScan) -> None:
+                emit_event(
+                    "library_done",
+                    {
+                        "library": scan.to_summary_dict(),
+                        "libraries": service.get_cached_summaries(),
+                        "services": service.service_status(),
+                    },
+                )
+
+            _ = service.rescan_all(
+                only_unscanned=only_unscanned,
+                on_progress=on_progress,
+                on_library_done=on_library_done,
+            )
             return {
                 "services": service.service_status(),
                 "libraries": service.get_all_summaries(),
             }
 
         return _sse_response(run)
+
+    @app.post("/api/rescan/item")
+    def api_rescan_item() -> tuple[Response, int] | Response:  # pyright: ignore[reportUnusedFunction]
+        try:
+            body = _parse_body()
+            lib_id = JsonDecoder.get_req_str(body, "library_id")
+            item_id = JsonDecoder.get_opt_str(body, "item_id")
+            raw_path = JsonDecoder.get_opt_str(body, "path")
+            refresh_remote = JsonDecoder.get_bool(body, "refresh_remote", False)
+            scan, item = service.rescan_item(
+                lib_id,
+                item_id=item_id,
+                path=raw_path,
+                refresh_remote=refresh_remote,
+            )
+            return jsonify(
+                {
+                    "services": service.service_status(),
+                    "libraries": service.get_cached_summaries(),
+                    "library": scan.to_detail_dict(),
+                    "item": item.to_detail_dict() if item is not None else None,
+                }
+            )
+        except (HandlerError, PayloadError) as exc:
+            return _err(str(exc), 400)
 
     @app.post("/api/rescan")
     def api_rescan() -> tuple[Response, int] | Response:  # pyright: ignore[reportUnusedFunction]
@@ -171,7 +220,7 @@ def create_app(service: LibraryService) -> Flask:
                 return jsonify(
                     {
                         "services": service.service_status(),
-                        "libraries": service.get_all_summaries(),
+                        "libraries": service.get_cached_summaries(),
                         "library": scan.to_detail_dict(),
                         "rescanned": scan.to_summary_dict(),
                     }
@@ -244,6 +293,7 @@ def create_app(service: LibraryService) -> Flask:
             )
             refresh = JsonDecoder.get_bool(body, "refresh_jellyfin", False)
             lib_id = JsonDecoder.get_opt_str(body, "library_id")
+            item_id = JsonDecoder.get_opt_str(body, "item_id")
             refreshed = service.save_nfo(
                 raw_path,
                 raw_xml=raw_xml,
@@ -255,10 +305,13 @@ def create_app(service: LibraryService) -> Flask:
                 "jellyfin_refreshed": refreshed,
             }
             if lib_id:
-                scan = service.rescan_library(lib_id)
+                scan, item = service.rescan_item(
+                    lib_id, item_id=item_id, path=raw_path
+                )
                 payload["services"] = service.service_status()
-                payload["libraries"] = service.get_all_summaries()
+                payload["libraries"] = service.get_cached_summaries()
                 payload["library"] = scan.to_detail_dict()
+                payload["item"] = item.to_detail_dict() if item is not None else None
             return jsonify(payload)
         except (HandlerError, PayloadError) as exc:
             return _err(str(exc), 400)
@@ -341,7 +394,7 @@ def create_app(service: LibraryService) -> Flask:
             )
             payload = result.to_dict()
             payload["services"] = service.service_status()
-            payload["libraries"] = service.get_all_summaries()
+            payload["libraries"] = service.get_cached_summaries()
             if result.library_id:
                 payload["library"] = service.get_scan(result.library_id).to_detail_dict()
             return jsonify(payload)
@@ -368,7 +421,9 @@ def create_app(service: LibraryService) -> Flask:
         except (HandlerError, PayloadError) as exc:
             return _err(str(exc), 400)
 
-        def run(on_progress: ProgressCallback) -> dict[str, object]:
+        def run(
+            on_progress: ProgressCallback, _emit_event: EventEmitter
+        ) -> dict[str, object]:
             result = service.apply_plan(
                 plan_id,
                 refresh_jellyfin=refresh,
@@ -377,7 +432,7 @@ def create_app(service: LibraryService) -> Flask:
             )
             payload = result.to_dict()
             payload["services"] = service.service_status()
-            payload["libraries"] = service.get_all_summaries()
+            payload["libraries"] = service.get_cached_summaries()
             if result.library_id:
                 payload["library"] = service.get_scan(result.library_id).to_detail_dict()
             return payload
@@ -401,6 +456,7 @@ def create_app(service: LibraryService) -> Flask:
             fields = JsonDecoder.get_object(body, "fields")
             refresh = JsonDecoder.get_bool(body, "refresh_jellyfin", False)
             lib_id = JsonDecoder.get_opt_str(body, "library_id")
+            item_id = JsonDecoder.get_opt_str(body, "item_id")
             refreshed = service.save_audio_tags(
                 raw_path, fields, refresh_jellyfin=refresh
             )
@@ -409,10 +465,13 @@ def create_app(service: LibraryService) -> Flask:
                 "jellyfin_refreshed": refreshed,
             }
             if lib_id:
-                scan = service.rescan_library(lib_id)
+                scan, item = service.rescan_item(
+                    lib_id, item_id=item_id, path=raw_path
+                )
                 payload["services"] = service.service_status()
-                payload["libraries"] = service.get_all_summaries()
+                payload["libraries"] = service.get_cached_summaries()
                 payload["library"] = scan.to_detail_dict()
+                payload["item"] = item.to_detail_dict() if item is not None else None
             return jsonify(payload)
         except (HandlerError, PayloadError) as exc:
             return _err(str(exc), 400)

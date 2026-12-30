@@ -175,6 +175,14 @@ class SonarrHandler(LibraryHandler):
         compute_scan_counts(result)
         return result
 
+    def scan_item(
+        self,
+        root: LibraryRoot,
+        item_dir: Path,
+        context: ScanContext,
+    ) -> CollectionItem:
+        return self._scan_show(root, item_dir, context)
+
     def _scan_show(
         self,
         root: LibraryRoot,

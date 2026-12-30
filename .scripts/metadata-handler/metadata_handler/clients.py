@@ -452,6 +452,12 @@ class SonarrClient:
         logger.info("Sonarr series fetched: {} item(s)", len(series))
         return series
 
+    def get_series(self, series_id: int) -> SonarrSeries:
+        raw = self._get_text(f"/api/v3/series/{series_id}")
+        series = SonarrSeries.from_object(JsonDecoder.parse_object(raw))
+        logger.debug("Sonarr series #{} fetched: '{}'", series_id, series.title)
+        return series
+
     def get_episodes(self, series_id: int) -> list[SonarrEpisode]:
         raw = self._get_text("/api/v3/episode", params={"seriesId": series_id})
         episodes = SonarrEpisode.list_from_json(raw)
@@ -579,6 +585,12 @@ class RadarrClient:
         movies = RadarrMovie.list_from_json(raw)
         logger.info("Radarr movies fetched: {} item(s)", len(movies))
         return movies
+
+    def get_movie(self, movie_id: int) -> RadarrMovie:
+        raw = self._get_text(f"/api/v3/movie/{movie_id}")
+        movie = RadarrMovie.from_object(JsonDecoder.parse_object(raw))
+        logger.debug("Radarr movie #{} fetched: '{}'", movie_id, movie.title)
+        return movie
 
     def get_rename_previews(self, movie_id: int) -> list[RenamePreview]:
         raw = self._get_text("/api/v3/rename", params={"movieId": movie_id})

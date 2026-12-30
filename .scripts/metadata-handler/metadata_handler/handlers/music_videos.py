@@ -101,6 +101,14 @@ class MusicVideosHandler(LibraryHandler):
         compute_scan_counts(result)
         return result
 
+    def scan_item(
+        self,
+        root: LibraryRoot,
+        item_dir: Path,
+        context: ScanContext,
+    ) -> CollectionItem:
+        return self._scan_artist(root, item_dir, context)
+
     def _scan_artist(
         self,
         root: LibraryRoot,

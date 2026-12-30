@@ -549,6 +549,15 @@ class LibraryHandler(ABC):
         """Audit all collections in `root`."""
 
     @abstractmethod
+    def scan_item(
+        self,
+        root: LibraryRoot,
+        item_dir: Path,
+        context: ScanContext,
+    ) -> CollectionItem:
+        """Audit a single top-level collection folder inside `root`."""
+
+    @abstractmethod
     def build_autofix_actions(
         self,
         scan: LibraryScan,

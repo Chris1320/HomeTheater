@@ -109,6 +109,15 @@ class MusicHandler(LibraryHandler):
         compute_scan_counts(result)
         return result
 
+    def scan_item(
+        self,
+        root: LibraryRoot,
+        item_dir: Path,
+        context: ScanContext,
+    ) -> CollectionItem:
+        del context
+        return self._scan_artist(root, item_dir)
+
     def _scan_artist(self, root: LibraryRoot, artist_dir: Path) -> CollectionItem:
         item_id = stable_id(root.id, artist_dir.name)
         artwork: dict[str, str] = {}

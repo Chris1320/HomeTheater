@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import threading
 import time
+from collections.abc import Callable, Iterable
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import final
 
@@ -19,7 +21,7 @@ from metadata_handler.clients import (
 )
 from metadata_handler.config import AppConfig
 from metadata_handler.handlers import HandlerRegistry, ScanContext
-from metadata_handler.handlers.base import load_ytdlp_info
+from metadata_handler.handlers.base import compute_scan_counts, load_ytdlp_info
 from metadata_handler.models import (
     AudioTagMetadata,
     CollectionItem,
@@ -53,6 +55,8 @@ class LibraryService:
     _sonarr_warnings: list[str]
     _radarr_warnings: list[str]
     _lock: threading.RLock
+    _remote_lock: threading.RLock
+    _lib_locks: dict[str, threading.RLock]
 
     def __init__(
         self,
@@ -89,6 +93,16 @@ class LibraryService:
         self._sonarr_warnings = []
         self._radarr_warnings = []
         self._lock = threading.RLock()
+        self._remote_lock = threading.RLock()
+        self._lib_locks = {}
+
+    def _lib_lock(self, lib_id: str) -> threading.RLock:
+        with self._lock:
+            lock = self._lib_locks.get(lib_id)
+            if lock is None:
+                lock = threading.RLock()
+                self._lib_locks[lib_id] = lock
+            return lock
 
     def close(self) -> None:
         if self.sonarr is not None:
@@ -99,32 +113,45 @@ class LibraryService:
             self.jellyfin.close()
 
     def has_all_scans(self) -> bool:
-        return all(lib.id in self._scans for lib in self.config.libraries)
+        with self._lock:
+            return all(lib.id in self._scans for lib in self.config.libraries)
 
     def get_cached_summaries(self) -> list[dict[str, object]]:
         summaries: list[dict[str, object]] = []
-        for lib in self.config.libraries:
-            scan = self._scans.get(lib.id)
-            if scan is not None:
-                summaries.append(scan.to_summary_dict())
-            else:
-                summaries.append(
-                    {
-                        "id": lib.id,
-                        "media_type": lib.media_type,
-                        "name": lib.name,
-                        "path": str(lib.path),
-                        "scanned_at": "",
-                        "item_count": 0,
-                        "error_count": 0,
-                        "warning_count": 0,
-                        "info_count": 0,
-                        "healthy_count": 0,
-                    }
-                )
+        with self._lock:
+            for lib in self.config.libraries:
+                scan = self._scans.get(lib.id)
+                if scan is not None:
+                    summaries.append(scan.to_summary_dict())
+                else:
+                    summaries.append(
+                        {
+                            "id": lib.id,
+                            "media_type": lib.media_type,
+                            "name": lib.name,
+                            "path": str(lib.path),
+                            "scanned_at": "",
+                            "item_count": 0,
+                            "error_count": 0,
+                            "warning_count": 0,
+                            "info_count": 0,
+                            "healthy_count": 0,
+                        }
+                    )
         return summaries
 
     def _refresh_remote_context(
+        self,
+        media_types: set[str] | None = None,
+        on_progress: ProgressCallback | None = None,
+    ) -> None:
+        with self._remote_lock:
+            self._refresh_remote_context_locked(
+                media_types=media_types,
+                on_progress=on_progress,
+            )
+
+    def _refresh_remote_context_locked(
         self,
         media_types: set[str] | None = None,
         on_progress: ProgressCallback | None = None,
@@ -291,26 +318,103 @@ class LibraryService:
                 return candidate
         raise HandlerError("Path is outside all configured library roots.")
 
+    def _refresh_remote_items(self, media_type: str, remote_ids: set[int]) -> None:
+        if not remote_ids:
+            return
+        with self._remote_lock:
+            if media_type == "sonarr" and self.sonarr is not None:
+                for sid in sorted(remote_ids):
+                    try:
+                        updated_series = self.sonarr.get_series(sid)
+                        replaced = False
+                        for idx, existing in enumerate(self._context.sonarr_series):
+                            if existing.id == sid:
+                                self._context.sonarr_series[idx] = updated_series
+                                replaced = True
+                                break
+                        if not replaced:
+                            self._context.sonarr_series.append(updated_series)
+                    except HandlerError as exc:
+                        logger.warning("Failed to refresh Sonarr series #{}: {}", sid, exc)
+                    try:
+                        self._context.sonarr_episodes[sid] = self.sonarr.get_episodes(sid)
+                    except HandlerError as exc:
+                        logger.warning("Failed to refresh episodes for Sonarr series #{}: {}", sid, exc)
+                    try:
+                        self._context.sonarr_episode_files[sid] = (
+                            self.sonarr.get_episode_file_paths(sid)
+                        )
+                    except HandlerError as exc:
+                        logger.warning("Failed to refresh episode files for Sonarr series #{}: {}", sid, exc)
+                    try:
+                        self._context.sonarr_renames[sid] = (
+                            self.sonarr.get_rename_previews(sid)
+                        )
+                    except HandlerError as exc:
+                        logger.warning("Failed to refresh rename previews for Sonarr series #{}: {}", sid, exc)
+            elif media_type == "radarr" and self.radarr is not None:
+                for mid in sorted(remote_ids):
+                    movie_file_rel_path = ""
+                    try:
+                        updated_movie = self.radarr.get_movie(mid)
+                        movie_file_rel_path = updated_movie.movie_file_rel_path
+                        replaced = False
+                        for idx, existing in enumerate(self._context.radarr_movies):
+                            if existing.id == mid:
+                                self._context.radarr_movies[idx] = updated_movie
+                                replaced = True
+                                break
+                        if not replaced:
+                            self._context.radarr_movies.append(updated_movie)
+                    except HandlerError as exc:
+                        logger.warning("Failed to refresh Radarr movie #{}: {}", mid, exc)
+                        continue
+                    if not movie_file_rel_path:
+                        self._context.radarr_renames[mid] = []
+                        continue
+                    try:
+                        self._context.radarr_renames[mid] = (
+                            self.radarr.get_rename_previews(mid)
+                        )
+                    except HandlerError as exc:
+                        logger.warning("Failed to refresh rename previews for Radarr movie #{}: {}", mid, exc)
+
     def rescan_all(
         self,
         *,
+        only_unscanned: bool = False,
         on_progress: ProgressCallback | None = None,
+        on_library_done: Callable[[LibraryScan], None] | None = None,
     ) -> list[LibraryScan]:
-        with self._lock:
-            started = time.perf_counter()
-            logger.info("Rescanning all libraries ({})", len(self.config.libraries))
-            self._refresh_remote_context(
-                media_types={lib.media_type for lib in self.config.libraries},
-                on_progress=on_progress,
-            )
-            results: list[LibraryScan] = []
-            for lib in self.config.libraries:
+        started = time.perf_counter()
+        logger.info(
+            "Rescanning all libraries ({}, only_unscanned={})",
+            len(self.config.libraries),
+            only_unscanned,
+        )
+        refreshed_remote: set[str] = set()
+        results: list[LibraryScan] = []
+        for lib in self.config.libraries:
+            if only_unscanned:
+                with self._lock:
+                    cached = self._scans.get(lib.id)
+                if cached is not None:
+                    results.append(cached)
+                    continue
+            if lib.media_type in {"sonarr", "radarr"} and lib.media_type not in refreshed_remote:
+                self._refresh_remote_context(
+                    media_types={lib.media_type},
+                    on_progress=on_progress,
+                )
+                refreshed_remote.add(lib.media_type)
+            with self._lib_lock(lib.id):
                 lib_started = time.perf_counter()
                 logger.info("Scanning [{}] {} ({})", lib.media_type, lib.name, lib.path)
                 scan = self.registry.get(lib.media_type).scan(
                     lib, self._context, on_progress=on_progress
                 )
-                self._scans[lib.id] = scan
+                with self._lock:
+                    self._scans[lib.id] = scan
                 results.append(scan)
                 logger.info(
                     "Scanned [{}] {} in {:.2f}s (items={}, errors={}, warnings={})",
@@ -321,8 +425,10 @@ class LibraryService:
                     scan.error_count,
                     scan.warning_count,
                 )
-            logger.info("Rescan all completed in {:.2f}s", time.perf_counter() - started)
-            return results
+            if on_library_done is not None:
+                on_library_done(scan)
+        logger.info("Rescan all completed in {:.2f}s", time.perf_counter() - started)
+        return results
 
     def rescan_library(
         self,
@@ -330,19 +436,20 @@ class LibraryService:
         *,
         on_progress: ProgressCallback | None = None,
     ) -> LibraryScan:
-        with self._lock:
-            lib = self._get_library(lib_id)
+        lib = self._get_library(lib_id)
+        if lib.media_type in {"sonarr", "radarr"}:
+            self._refresh_remote_context(
+                media_types={lib.media_type},
+                on_progress=on_progress,
+            )
+        with self._lib_lock(lib_id):
             started = time.perf_counter()
             logger.info("Rescanning [{}] {} ({})", lib.media_type, lib.name, lib.path)
-            if lib.media_type in {"sonarr", "radarr"}:
-                self._refresh_remote_context(
-                    media_types={lib.media_type},
-                    on_progress=on_progress,
-                )
             scan = self.registry.get(lib.media_type).scan(
                 lib, self._context, on_progress=on_progress
             )
-            self._scans[lib.id] = scan
+            with self._lock:
+                self._scans[lib.id] = scan
             logger.info(
                 "Scanned [{}] {} in {:.2f}s (items={}, errors={}, warnings={})",
                 lib.media_type,
@@ -354,6 +461,133 @@ class LibraryService:
             )
             return scan
 
+    def rescan_item(
+        self,
+        lib_id: str,
+        *,
+        item_id: str | None = None,
+        path: Path | str | None = None,
+        paths: Iterable[Path | str] | None = None,
+        remote_ids: Iterable[int] | None = None,
+        refresh_remote: bool = False,
+        on_progress: ProgressCallback | None = None,
+    ) -> tuple[LibraryScan, CollectionItem | None]:
+        lib = self._get_library(lib_id)
+        with self._lib_lock(lib_id):
+            with self._lock:
+                existing_scan = self._scans.get(lib_id)
+            if existing_scan is None:
+                scan = self.rescan_library(lib_id, on_progress=on_progress)
+                matched = (
+                    next((it for it in scan.items if it.id == item_id), None)
+                    if item_id is not None
+                    else None
+                )
+                return scan, matched
+
+            root_resolved = lib.path.resolve()
+            raw_paths: list[Path | str] = []
+            if path is not None:
+                raw_paths.append(path)
+            if paths is not None:
+                raw_paths.extend(paths)
+
+            target_dirs: list[Path] = []
+            seen_dirs: set[Path] = set()
+
+            def _add_dir(candidate: Path) -> None:
+                resolved = candidate.resolve()
+                if resolved != root_resolved and resolved not in seen_dirs:
+                    seen_dirs.add(resolved)
+                    target_dirs.append(candidate)
+
+            for raw in raw_paths:
+                if not str(raw):
+                    continue
+                resolved = Path(raw).resolve()
+                try:
+                    rel = resolved.relative_to(root_resolved)
+                except ValueError:
+                    continue
+                if rel.parts:
+                    _add_dir(lib.path / rel.parts[0])
+
+            ids_to_refresh: set[int] = set(remote_ids or ())
+            if item_id is not None:
+                existing_item = next(
+                    (it for it in existing_scan.items if it.id == item_id), None
+                )
+                if existing_item is not None:
+                    _add_dir(existing_item.dir_path)
+                    if refresh_remote and existing_item.remote_id is not None:
+                        ids_to_refresh.add(existing_item.remote_id)
+
+            if not target_dirs:
+                return existing_scan, None
+
+            if refresh_remote:
+                for it in existing_scan.items:
+                    if it.remote_id is not None and it.dir_path.resolve() in seen_dirs:
+                        ids_to_refresh.add(it.remote_id)
+
+            if ids_to_refresh and lib.media_type in {"sonarr", "radarr"}:
+                self._refresh_remote_items(lib.media_type, ids_to_refresh)
+
+            handler = self.registry.get(lib.media_type)
+            updated_items = [
+                it for it in existing_scan.items if it.dir_path.resolve() not in seen_dirs
+            ]
+            primary_item: CollectionItem | None = None
+            total_dirs = len(target_dirs)
+            for idx, folder_dir in enumerate(target_dirs, start=1):
+                if on_progress is not None:
+                    on_progress(
+                        ProgressEvent(
+                            phase="scan",
+                            message=f"Reloading {lib.name}: {folder_dir.name}",
+                            current=idx - 1,
+                            total=total_dirs,
+                            library_name=lib.name,
+                        )
+                    )
+                if folder_dir.is_dir():
+                    logger.debug(
+                        "Reloading [{}] item folder: {}", lib.media_type, folder_dir.name
+                    )
+                    fresh = handler.scan_item(lib, folder_dir, self._context)
+                    updated_items.append(fresh)
+                    if primary_item is None or (item_id is not None and fresh.id == item_id):
+                        primary_item = fresh
+                if on_progress is not None:
+                    on_progress(
+                        ProgressEvent(
+                            phase="scan",
+                            message=f"Reloaded {lib.name}: {folder_dir.name}",
+                            current=idx,
+                            total=total_dirs,
+                            library_name=lib.name,
+                        )
+                    )
+
+            updated_items.sort(key=lambda it: it.dir_path.name)
+            updated_scan = LibraryScan(
+                root=existing_scan.root,
+                items=updated_items,
+                scanned_at=datetime.now(UTC).isoformat(),
+            )
+            compute_scan_counts(updated_scan)
+            with self._lock:
+                self._scans[lib_id] = updated_scan
+            logger.info(
+                "Reloaded {} item(s) in [{}] {} (errors={}, warnings={})",
+                total_dirs,
+                lib.media_type,
+                lib.name,
+                updated_scan.error_count,
+                updated_scan.warning_count,
+            )
+            return updated_scan, primary_item
+
     def _get_library(self, lib_id: str) -> LibraryRoot:
         for lib in self.config.libraries:
             if lib.id == lib_id:
@@ -361,9 +595,11 @@ class LibraryService:
         raise HandlerError(f"Unknown library ID: {lib_id}")
 
     def get_scan(self, lib_id: str) -> LibraryScan:
-        if lib_id not in self._scans:
-            return self.rescan_library(lib_id)
-        return self._scans[lib_id]
+        with self._lock:
+            existing = self._scans.get(lib_id)
+        if existing is not None:
+            return existing
+        return self.rescan_library(lib_id)
 
     def get_all_summaries(self) -> list[dict[str, object]]:
         summaries: list[dict[str, object]] = []
@@ -622,30 +858,50 @@ class LibraryService:
     ) -> ExecutionResult:
         with self._lock:
             plan = self._plans.pop(plan_id, None)
-            if plan is None:
-                raise HandlerError("Plan expired or not found. Preview it again.")
-            if action_indices is not None:
-                if not action_indices:
-                    raise HandlerError("Select at least one action to apply.")
-                unique_indices = sorted(set(action_indices))
-                if any(idx < 0 or idx >= len(plan.actions) for idx in unique_indices):
-                    raise HandlerError("One or more action indices are out of range.")
-                selected_actions = [plan.actions[idx] for idx in unique_indices]
-                plan = FixPlan(
-                    plan_id=plan.plan_id,
-                    library_id=plan.library_id,
-                    scope=plan.scope,
-                    actions=selected_actions,
-                    warnings=plan.warnings,
-                )
-            logger.info(
-                "Applying plan {} for '{}' ({} action(s), refresh_jellyfin={})",
-                plan.plan_id[:8],
-                plan.scope,
-                len(plan.actions),
-                refresh_jellyfin,
+        if plan is None:
+            raise HandlerError("Plan expired or not found. Preview it again.")
+        if action_indices is not None:
+            if not action_indices:
+                raise HandlerError("Select at least one action to apply.")
+            unique_indices = sorted(set(action_indices))
+            if any(idx < 0 or idx >= len(plan.actions) for idx in unique_indices):
+                raise HandlerError("One or more action indices are out of range.")
+            selected_actions = [plan.actions[idx] for idx in unique_indices]
+            plan = FixPlan(
+                plan_id=plan.plan_id,
+                library_id=plan.library_id,
+                scope=plan.scope,
+                actions=selected_actions,
+                warnings=plan.warnings,
             )
-            lib = self._get_library(plan.library_id)
+        logger.info(
+            "Applying plan {} for '{}' ({} action(s), refresh_jellyfin={})",
+            plan.plan_id[:8],
+            plan.scope,
+            len(plan.actions),
+            refresh_jellyfin,
+        )
+        lib = self._get_library(plan.library_id)
+        with self._lib_lock(plan.library_id):
+            touched_paths: list[Path] = []
+            synced_remote_ids: set[int] = set()
+            with self._lock:
+                cached_scan = self._scans.get(plan.library_id)
+            for action in plan.actions:
+                if action.src:
+                    touched_paths.append(Path(action.src))
+                if action.dst:
+                    touched_paths.append(Path(action.dst))
+                if (
+                    action.action_type in {"sync_sonarr_path", "sync_radarr_path"}
+                    and action.remote_id is not None
+                ):
+                    synced_remote_ids.add(action.remote_id)
+                    if cached_scan is not None:
+                        for it in cached_scan.items:
+                            if it.remote_id == action.remote_id:
+                                touched_paths.append(it.dir_path)
+
             executor = FixExecutor(
                 sonarr=self.sonarr,
                 radarr=self.radarr,
@@ -665,7 +921,14 @@ class LibraryService:
                 len(result.arr_synced),
                 result.jellyfin_refreshed,
             )
-            _ = self.rescan_library(plan.library_id, on_progress=on_progress)
+            if touched_paths or synced_remote_ids:
+                _ = self.rescan_item(
+                    plan.library_id,
+                    paths=touched_paths,
+                    remote_ids=synced_remote_ids,
+                    refresh_remote=bool(synced_remote_ids),
+                    on_progress=on_progress,
+                )
             return result
 
     def read_audio_tags(self, raw_path: str) -> AudioTagMetadata:
