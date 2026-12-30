@@ -20,6 +20,7 @@ from flask import (
 from loguru import logger
 
 from metadata_handler.clients import JsonDecoder
+from metadata_handler.handlers.base import IMAGE_EXTENSIONS
 from metadata_handler.models import (
     HandlerError,
     PayloadError,
@@ -28,7 +29,7 @@ from metadata_handler.models import (
 )
 from metadata_handler.service import LibraryService
 
-ALLOWED_ARTWORK_EXTS = frozenset({".jpg", ".jpeg", ".png", ".webp", ".svg"})
+ALLOWED_ARTWORK_EXTS = IMAGE_EXTENSIONS
 
 
 def _parse_body() -> dict[str, object]:

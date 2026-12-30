@@ -10,14 +10,12 @@ from typing import final
 from loguru import logger
 
 from metadata_handler.audio_tags import AUDIO_EXTENSIONS, AudioTagStore
-
-_LRC_DISC_TRACK_RE = re.compile(r"^(\d+)-(\d{1,3})(?:[\s._-]|$)")
-_LRC_TRACK_RE = re.compile(r"^(\d{1,3})(?:[\s._-]|$)")
 from metadata_handler.handlers.base import (
     IMAGE_EXTENSIONS,
     LibraryHandler,
     ScanContext,
     compute_scan_counts,
+    find_artwork_by_stem,
     make_unit_id,
     read_nfo_safely,
     stable_id,
@@ -36,6 +34,14 @@ from metadata_handler.models import (
     SidecarFile,
 )
 from metadata_handler.nfo import NfoStore
+
+_LRC_DISC_TRACK_RE = re.compile(r"^(\d+)-(\d{1,3})(?:[\s._-]|$)")
+_LRC_TRACK_RE = re.compile(r"^(\d{1,3})(?:[\s._-]|$)")
+_ARTIST_ARTWORK_SPECS: tuple[tuple[str, str], ...] = (
+    ("backdrop", "backdrop.jpg"),
+    ("folder", "folder.jpg"),
+    ("logo", "logo.png"),
+)
 
 
 @final
@@ -106,9 +112,10 @@ class MusicHandler(LibraryHandler):
     def _scan_artist(self, root: LibraryRoot, artist_dir: Path) -> CollectionItem:
         item_id = stable_id(root.id, artist_dir.name)
         artwork: dict[str, str] = {}
-        folder_jpg = artist_dir / "folder.jpg"
-        if folder_jpg.is_file():
-            artwork["folder"] = str(folder_jpg)
+        for stem, _ in _ARTIST_ARTWORK_SPECS:
+            found = find_artwork_by_stem(artist_dir, stem)
+            if found is not None:
+                artwork[stem] = str(found)
 
         artist_nfo = artist_dir / "artist.nfo"
         nfo_path: Path | None = artist_nfo if artist_nfo.is_file() else None
@@ -170,6 +177,18 @@ class MusicHandler(LibraryHandler):
                     fix_kind="generate_artist_nfo",
                 )
             )
+        if all_units and has_staying_units:
+            for stem, default_name in _ARTIST_ARTWORK_SPECS:
+                if stem not in artwork:
+                    issues.append(
+                        Issue(
+                            code="missing_artwork",
+                            severity="warning",
+                            message=f"Missing {stem} image.",
+                            path=f"{artist_dir.name}/{default_name}",
+                            fixable=False,
+                        )
+                    )
 
         return CollectionItem(
             id=item_id,
@@ -196,12 +215,9 @@ class MusicHandler(LibraryHandler):
         album_dir: Path,
         index: int,
     ) -> SeasonGroup:
-        cover: Path | None = None
-        for name in ("cover.jpg", "folder.jpg"):
-            candidate = album_dir / name
-            if candidate.is_file():
-                cover = candidate
-                break
+        cover = find_artwork_by_stem(album_dir, "cover") or find_artwork_by_stem(
+            album_dir, "folder"
+        )
 
         tracks = sorted(
             p
@@ -279,6 +295,16 @@ class MusicHandler(LibraryHandler):
                     path=f"{rel_album}/album.nfo",
                     fixable=bool(units),
                     fix_kind="generate_album_nfo" if units else "",
+                )
+            )
+        if cover is None and album_dir.name != "[standalone recordings]" and units:
+            album_issues.append(
+                Issue(
+                    code="missing_artwork",
+                    severity="warning",
+                    message="Missing cover image.",
+                    path=f"{rel_album}/cover.jpg",
+                    fixable=False,
                 )
             )
         return SeasonGroup(

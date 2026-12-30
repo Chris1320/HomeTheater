@@ -34,7 +34,27 @@ from metadata_handler.naming import MediaProber, YtDlpMetadata
 from metadata_handler.nfo import NfoStore
 
 VIDEO_EXTENSIONS = frozenset({".mkv", ".mp4", ".webm", ".mov", ".avi", ".m4v"})
-IMAGE_EXTENSIONS = frozenset({".jpg", ".jpeg", ".png", ".webp", ".svg"})
+IMAGE_EXTENSIONS = frozenset(
+    {
+        ".jpg",
+        ".jpeg",
+        ".jpe",
+        ".jfif",
+        ".png",
+        ".webp",
+        ".gif",
+        ".bmp",
+        ".tif",
+        ".tiff",
+        ".avif",
+        ".heic",
+        ".heif",
+        ".jxl",
+        ".svg",
+        ".ico",
+        ".tbn",
+    }
+)
 SUBTITLE_EXTENSIONS = frozenset({".srt", ".vtt", ".ass", ".ssa", ".sub"})
 LOGO_VARIANTS = ("logo.png", "logo.svg", "logo.jpg", "logo.jpeg", "logo.webp")
 SEASON_FOLDER_RE = re.compile(r"^Season\s+(\d+)$", re.IGNORECASE)
@@ -72,6 +92,19 @@ class ScanContext:
     radarr_movies: list[RadarrMovie] = field(default_factory=list)
     radarr_renames: dict[int, list[RenamePreview]] = field(default_factory=dict)
     warnings: list[str] = field(default_factory=list)
+
+
+def find_artwork_by_stem(directory: Path, stem: str) -> Path | None:
+    """Return the first image file in `directory` matching `stem` case-insensitively."""
+    stem_l = stem.lower()
+    for entry in sorted(directory.iterdir()):
+        if (
+            entry.is_file()
+            and entry.stem.lower() == stem_l
+            and entry.suffix.lower() in IMAGE_EXTENSIONS
+        ):
+            return entry
+    return None
 
 
 def is_trailer_entry(entry: Path) -> bool:

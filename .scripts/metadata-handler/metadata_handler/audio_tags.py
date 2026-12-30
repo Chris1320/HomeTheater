@@ -7,8 +7,21 @@ from pathlib import Path
 from typing import Protocol, cast, final
 
 import mutagen  # pyright: ignore[reportMissingTypeStubs]
+from mutagen.apev2 import APEv2  # pyright: ignore[reportMissingTypeStubs]
+from mutagen.asf import ASFTags  # pyright: ignore[reportMissingTypeStubs]
 from mutagen.easyid3 import EasyID3  # pyright: ignore[reportMissingTypeStubs]
 from mutagen.easymp4 import EasyMP4  # pyright: ignore[reportMissingTypeStubs]
+from mutagen.id3 import (  # pyright: ignore[reportMissingTypeStubs]
+    ID3,
+    TALB,
+    TCON,
+    TDRC,
+    TIT2,
+    TPE1,
+    TPE2,
+    TPOS,
+    TRCK,
+)
 
 from metadata_handler.models import AudioTagMetadata, HandlerError
 
@@ -26,15 +39,41 @@ AUDIO_EXTENSIONS = frozenset(
     {
         ".flac",
         ".mp3",
+        ".mp2",
         ".m4a",
-        ".ogg",
-        ".opus",
-        ".wav",
+        ".m4b",
+        ".m4p",
         ".aac",
         ".alac",
-        ".wma",
+        ".ogg",
+        ".oga",
+        ".opus",
+        ".spx",
+        ".wav",
+        ".wave",
         ".aiff",
+        ".aif",
+        ".aifc",
+        ".wma",
+        ".asf",
         ".wv",
+        ".ape",
+        ".mpc",
+        ".mp+",
+        ".mpp",
+        ".ofr",
+        ".ofs",
+        ".tak",
+        ".tta",
+        ".dsf",
+        ".dff",
+        ".ac3",
+        ".eac3",
+        ".dts",
+        ".mka",
+        ".weba",
+        ".caf",
+        ".amr",
     }
 )
 
@@ -78,6 +117,109 @@ def _read_list(tags: object, key: str) -> list[str]:
 def _read_first(tags: object, key: str) -> str:
     items = _read_list(tags, key)
     return items[0] if items else ""
+
+
+def _read_id3_list(tags: object, frame_id: str) -> list[str]:
+    getall: object = getattr(tags, "getall", None)
+    if not callable(getall):
+        return []
+    frames: object = getall(frame_id)
+    if not isinstance(frames, list):
+        return []
+    out: list[str] = []
+    for frame in frames:  # pyright: ignore[reportUnknownVariableType]
+        text_attr: object = getattr(frame, "text", None)  # pyright: ignore[reportUnknownArgumentType]
+        if isinstance(text_attr, list):
+            for entry in text_attr:  # pyright: ignore[reportUnknownVariableType]
+                text = str(entry).strip()  # pyright: ignore[reportUnknownArgumentType]
+                if text:
+                    out.append(text)
+    return out
+
+
+def _read_id3_first(tags: object, frame_id: str) -> str:
+    items = _read_id3_list(tags, frame_id)
+    return items[0] if items else ""
+
+
+def _set_id3_frame(
+    tags: object,
+    frame_id: str,
+    frame_cls: object,
+    values: list[str],
+) -> None:
+    delall: object = getattr(tags, "delall", None)
+    if callable(delall):
+        _ = delall(frame_id)
+    cleaned = [v.strip() for v in values if v.strip()]
+    if not cleaned:
+        return
+    add: object = getattr(tags, "add", None)
+    if callable(add) and callable(frame_cls):
+        frame = frame_cls(encoding=3, text=cleaned)
+        _ = add(frame)
+
+
+def _read_ape_list(tags: object, key: str) -> list[str]:
+    if tags is None or not hasattr(tags, "get"):
+        return []
+    raw: object = cast(_MutagenTags, tags).get(key)
+    if raw is None:
+        return []
+    if isinstance(raw, str):
+        stripped = raw.strip()
+        return [stripped] if stripped else []
+    if isinstance(raw, (bytes, bytearray)):
+        decoded = raw.decode("utf-8", errors="replace").strip()
+        return [decoded] if decoded else []
+    if isinstance(raw, list):
+        out: list[str] = []
+        for entry in raw:  # pyright: ignore[reportUnknownVariableType]
+            text = str(entry).strip()  # pyright: ignore[reportUnknownArgumentType]
+            if text:
+                out.append(text)
+        return out
+    iter_attr: object = getattr(raw, "__iter__", None)
+    if callable(iter_attr):
+        out_iter: list[str] = []
+        for entry in cast(list[object], list(raw)):  # type: ignore[call-overload]
+            text = str(entry).strip()
+            if text:
+                out_iter.append(text)
+        return out_iter
+    text_single = str(raw).strip()
+    return [text_single] if text_single else []
+
+
+def _read_ape_first(tags: object, key: str) -> str:
+    items = _read_ape_list(tags, key)
+    return items[0] if items else ""
+
+
+def _read_asf_list(tags: object, key: str) -> list[str]:
+    if tags is None or not hasattr(tags, "get"):
+        return []
+    raw: object = cast(_MutagenTags, tags).get(key)
+    if not isinstance(raw, list):
+        return []
+    out: list[str] = []
+    for attr in raw:  # pyright: ignore[reportUnknownVariableType]
+        val: object = getattr(attr, "value", attr)  # pyright: ignore[reportUnknownArgumentType]
+        text = str(val).strip()
+        if text:
+            out.append(text)
+    return out
+
+
+def _read_asf_first(tags: object, key: str) -> str:
+    items = _read_asf_list(tags, key)
+    return items[0] if items else ""
+
+
+def _format_int_pair(num: int | None, total: int | None) -> list[str]:
+    if num is None:
+        return []
+    return [f"{num}/{total}" if total is not None else str(num)]
 
 
 def _set_or_delete(tags: _MutagenTags, key: str, values: list[str]) -> None:
@@ -128,28 +270,62 @@ class AudioTagStore:
             raise HandlerError(f"Unsupported or unreadable audio file: {path}")
 
         tags: object = getattr(audio, "tags", None)
-        artists = _read_list(tags, "artist")
-        albumartists = _read_list(tags, "albumartist")
-        genres = _read_list(tags, "genre")
-        title = _read_first(tags, "title")
-        album = _read_first(tags, "album")
-        date = _read_first(tags, "date")
+        if isinstance(tags, ID3):
+            artists = _read_id3_list(tags, "TPE1")
+            albumartists = _read_id3_list(tags, "TPE2")
+            genres = _read_id3_list(tags, "TCON")
+            title = _read_id3_first(tags, "TIT2")
+            album = _read_id3_first(tags, "TALB")
+            date = _read_id3_first(tags, "TDRC") or _read_id3_first(tags, "TYER")
+            track_num, track_total = _parse_int_pair(_read_id3_list(tags, "TRCK"))
+            disc_num, disc_total = _parse_int_pair(_read_id3_list(tags, "TPOS"))
+        elif isinstance(tags, APEv2):
+            artists = _read_ape_list(tags, "Artist")
+            albumartists = _read_ape_list(tags, "Album Artist") or _read_ape_list(
+                tags, "AlbumArtist"
+            )
+            genres = _read_ape_list(tags, "Genre")
+            title = _read_ape_first(tags, "Title")
+            album = _read_ape_first(tags, "Album")
+            date = _read_ape_first(tags, "Date") or _read_ape_first(tags, "Year")
+            track_num, track_total = _parse_int_pair(_read_ape_list(tags, "Track"))
+            disc_num, disc_total = _parse_int_pair(_read_ape_list(tags, "Disc"))
+        elif isinstance(tags, ASFTags):
+            artists = _read_asf_list(tags, "Author")
+            albumartists = _read_asf_list(tags, "WM/AlbumArtist")
+            genres = _read_asf_list(tags, "WM/Genre")
+            title = _read_asf_first(tags, "Title")
+            album = _read_asf_first(tags, "WM/AlbumTitle")
+            date = _read_asf_first(tags, "WM/Year")
+            track_num, track_total = _parse_int_pair(
+                _read_asf_list(tags, "WM/TrackNumber")
+            )
+            disc_num, disc_total = _parse_int_pair(
+                _read_asf_list(tags, "WM/PartOfSet")
+            )
+        else:
+            artists = _read_list(tags, "artist")
+            albumartists = _read_list(tags, "albumartist")
+            genres = _read_list(tags, "genre")
+            title = _read_first(tags, "title")
+            album = _read_first(tags, "album")
+            date = _read_first(tags, "date")
 
-        track_num, track_total = _parse_int_pair(_read_list(tags, "tracknumber"))
-        if track_total is None:
-            for total_key in ("tracktotal", "totaltracks"):
-                raw_total = _read_first(tags, total_key)
-                if raw_total.isdigit():
-                    track_total = int(raw_total)
-                    break
+            track_num, track_total = _parse_int_pair(_read_list(tags, "tracknumber"))
+            if track_total is None:
+                for total_key in ("tracktotal", "totaltracks"):
+                    raw_total = _read_first(tags, total_key)
+                    if raw_total.isdigit():
+                        track_total = int(raw_total)
+                        break
 
-        disc_num, disc_total = _parse_int_pair(_read_list(tags, "discnumber"))
-        if disc_total is None:
-            for total_key in ("disctotal", "totaldiscs"):
-                raw_total = _read_first(tags, total_key)
-                if raw_total.isdigit():
-                    disc_total = int(raw_total)
-                    break
+            disc_num, disc_total = _parse_int_pair(_read_list(tags, "discnumber"))
+            if disc_total is None:
+                for total_key in ("disctotal", "totaldiscs"):
+                    raw_total = _read_first(tags, total_key)
+                    if raw_total.isdigit():
+                        disc_total = int(raw_total)
+                        break
 
         codec, bitrate_kbps, sample_rate, bits = _extract_audio_info(audio, path)
         return AudioTagMetadata(
@@ -189,55 +365,73 @@ class AudioTagStore:
             raise HandlerError(f"Audio container does not support easy tags: {path}")
 
         typed_tags = tags  # type: ignore[assignment]
-        _set_or_delete(typed_tags, "title", [meta.title] if meta.title.strip() else [])
-        _set_or_delete(typed_tags, "artist", meta.artists)
-        _set_or_delete(typed_tags, "albumartist", meta.albumartists)
-        _set_or_delete(typed_tags, "album", [meta.album] if meta.album.strip() else [])
-        _set_or_delete(typed_tags, "date", [meta.date] if meta.date.strip() else [])
-        _set_or_delete(typed_tags, "genre", meta.genres)
+        title_vals = [meta.title] if meta.title.strip() else []
+        album_vals = [meta.album] if meta.album.strip() else []
+        date_vals = [meta.date] if meta.date.strip() else []
+        track_pair = _format_int_pair(meta.track_number, meta.track_total)
+        disc_pair = _format_int_pair(meta.disc_number, meta.disc_total)
 
-        is_id3_or_mp4 = isinstance(tags, (EasyID3, EasyMP4))
-        if is_id3_or_mp4:
-            if meta.track_number is not None:
-                track_val = (
-                    f"{meta.track_number}/{meta.track_total}"
-                    if meta.track_total is not None
-                    else str(meta.track_number)
-                )
-                _set_or_delete(typed_tags, "tracknumber", [track_val])
-            else:
-                _set_or_delete(typed_tags, "tracknumber", [])
-
-            if meta.disc_number is not None:
-                disc_val = (
-                    f"{meta.disc_number}/{meta.disc_total}"
-                    if meta.disc_total is not None
-                    else str(meta.disc_number)
-                )
-                _set_or_delete(typed_tags, "discnumber", [disc_val])
-            else:
-                _set_or_delete(typed_tags, "discnumber", [])
+        if isinstance(tags, ID3):
+            _set_id3_frame(typed_tags, "TIT2", TIT2, title_vals)
+            _set_id3_frame(typed_tags, "TPE1", TPE1, meta.artists)
+            _set_id3_frame(typed_tags, "TPE2", TPE2, meta.albumartists)
+            _set_id3_frame(typed_tags, "TALB", TALB, album_vals)
+            _set_id3_frame(typed_tags, "TDRC", TDRC, date_vals)
+            _set_id3_frame(typed_tags, "TYER", TDRC, [])
+            _set_id3_frame(typed_tags, "TRCK", TRCK, track_pair)
+            _set_id3_frame(typed_tags, "TPOS", TPOS, disc_pair)
+            _set_id3_frame(typed_tags, "TCON", TCON, meta.genres)
+        elif isinstance(tags, APEv2):
+            _set_or_delete(typed_tags, "Title", title_vals)
+            _set_or_delete(typed_tags, "Artist", meta.artists)
+            _set_or_delete(typed_tags, "Album Artist", meta.albumartists)
+            _set_or_delete(typed_tags, "Album", album_vals)
+            _set_or_delete(typed_tags, "Date", date_vals)
+            _set_or_delete(typed_tags, "Track", track_pair)
+            _set_or_delete(typed_tags, "Disc", disc_pair)
+            _set_or_delete(typed_tags, "Genre", meta.genres)
+        elif isinstance(tags, ASFTags):
+            _set_or_delete(typed_tags, "Title", title_vals)
+            _set_or_delete(typed_tags, "Author", meta.artists)
+            _set_or_delete(typed_tags, "WM/AlbumArtist", meta.albumartists)
+            _set_or_delete(typed_tags, "WM/AlbumTitle", album_vals)
+            _set_or_delete(typed_tags, "WM/Year", date_vals)
+            _set_or_delete(typed_tags, "WM/TrackNumber", track_pair)
+            _set_or_delete(typed_tags, "WM/PartOfSet", disc_pair)
+            _set_or_delete(typed_tags, "WM/Genre", meta.genres)
         else:
-            _set_or_delete(
-                typed_tags,
-                "tracknumber",
-                [str(meta.track_number)] if meta.track_number is not None else [],
-            )
-            _set_or_delete(
-                typed_tags,
-                "totaltracks",
-                [str(meta.track_total)] if meta.track_total is not None else [],
-            )
-            _set_or_delete(
-                typed_tags,
-                "discnumber",
-                [str(meta.disc_number)] if meta.disc_number is not None else [],
-            )
-            _set_or_delete(
-                typed_tags,
-                "totaldiscs",
-                [str(meta.disc_total)] if meta.disc_total is not None else [],
-            )
+            _set_or_delete(typed_tags, "title", title_vals)
+            _set_or_delete(typed_tags, "artist", meta.artists)
+            _set_or_delete(typed_tags, "albumartist", meta.albumartists)
+            _set_or_delete(typed_tags, "album", album_vals)
+            _set_or_delete(typed_tags, "date", date_vals)
+            _set_or_delete(typed_tags, "genre", meta.genres)
+
+            is_id3_or_mp4 = isinstance(tags, (EasyID3, EasyMP4))
+            if is_id3_or_mp4:
+                _set_or_delete(typed_tags, "tracknumber", track_pair)
+                _set_or_delete(typed_tags, "discnumber", disc_pair)
+            else:
+                _set_or_delete(
+                    typed_tags,
+                    "tracknumber",
+                    [str(meta.track_number)] if meta.track_number is not None else [],
+                )
+                _set_or_delete(
+                    typed_tags,
+                    "totaltracks",
+                    [str(meta.track_total)] if meta.track_total is not None else [],
+                )
+                _set_or_delete(
+                    typed_tags,
+                    "discnumber",
+                    [str(meta.disc_number)] if meta.disc_number is not None else [],
+                )
+                _set_or_delete(
+                    typed_tags,
+                    "totaldiscs",
+                    [str(meta.disc_total)] if meta.disc_total is not None else [],
+                )
 
         save: object = getattr(audio, "save", None)
         if not callable(save):

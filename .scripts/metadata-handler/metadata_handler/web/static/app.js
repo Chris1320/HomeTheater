@@ -1055,6 +1055,22 @@
         const sumLeft = document.createElement("div");
         sumLeft.className = "flex items-center gap-2";
         sumLeft.appendChild(makeIcon("chevron-right", "chevron-icon w-4 h-4 text-slate-400"));
+        if (season.poster_path) {
+          const thumb = document.createElement("img");
+          thumb.src = `/api/artwork?path=${encodeURIComponent(season.poster_path)}`;
+          thumb.alt = "";
+          thumb.loading = "lazy";
+          if (item.media_type === "music") {
+            thumb.width = 32;
+            thumb.height = 32;
+            thumb.className = "w-8 h-8 rounded-md object-cover border border-slate-700/70 bg-slate-950 shrink-0";
+          } else {
+            thumb.width = 28;
+            thumb.height = 40;
+            thumb.className = "w-7 h-10 rounded-md object-cover border border-slate-700/70 bg-slate-950 shrink-0";
+          }
+          sumLeft.appendChild(thumb);
+        }
         const unitLabel = item.media_type === "music" ? "track(s)" : "episode(s)";
         const sumText = document.createElement("span");
         sumText.className = "text-sm font-semibold text-white";
