@@ -64,6 +64,24 @@ def _replace_tag_values(
         root.insert(insert_at + offset, node)
 
 
+def _merge_tag_values(root: ET.Element, tag: str, values: list[str]) -> None:
+    """Append missing `tag` values case-insensitively without removing existing ones."""
+    existing = list(root.findall(tag))
+    existing_keys = {
+        el.text.strip().lower() for el in existing if el.text and el.text.strip()
+    }
+    to_add = [v for v in _dedupe_values(values) if v.lower() not in existing_keys]
+    if not to_add:
+        return
+
+    children = list(root)
+    insert_at = (children.index(existing[-1]) + 1) if existing else len(children)
+    for offset, value in enumerate(to_add):
+        node = ET.Element(tag)
+        node.text = value
+        root.insert(insert_at + offset, node)
+
+
 def _set_or_create(root: ET.Element, tag: str, value: str) -> None:
     node = root.find(tag)
     if value == "":
@@ -157,7 +175,12 @@ class NfoStore:
         )
 
     @staticmethod
-    def build_xml(meta: NfoMetadata, existing_path: Path | None = None) -> str:
+    def build_xml(
+        meta: NfoMetadata,
+        existing_path: Path | None = None,
+        *,
+        preserve_existing: bool = False,
+    ) -> str:
         root: ET.Element
         if existing_path is not None and existing_path.is_file():
             try:
@@ -168,55 +191,73 @@ class NfoStore:
         else:
             root = ET.Element(meta.root_tag or "movie")
 
+        def _write_field(tag: str, raw_val: str) -> None:
+            cleaned = raw_val.strip()
+            if preserve_existing and not cleaned:
+                return
+            _set_or_create(root, tag, cleaned)
+
         if root.tag == "artist":
-            _set_or_create(root, "name", meta.title.strip())
-            _set_or_create(root, "title", meta.title.strip())
-            _set_or_create(root, "sortname", meta.sort_title.strip())
-            _set_or_create(root, "biography", meta.plot.strip())
+            _write_field("name", meta.title)
+            _write_field("title", meta.title)
+            _write_field("sortname", meta.sort_title)
+            _write_field("biography", meta.plot)
         else:
-            _set_or_create(root, "title", meta.title.strip())
-            _set_or_create(root, "sorttitle", meta.sort_title.strip())
-            _set_or_create(root, "year", meta.year.strip())
-            _set_or_create(root, "plot", meta.plot.strip())
+            _write_field("title", meta.title)
+            _write_field("sorttitle", meta.sort_title)
+            _write_field("year", meta.year)
+            _write_field("plot", meta.plot)
             if root.tag in {"episodedetails", "musicvideo"}:
-                _set_or_create(root, "aired", meta.aired.strip())
+                _write_field("aired", meta.aired)
             else:
-                _set_or_create(root, "premiered", meta.aired.strip())
+                _write_field("premiered", meta.aired)
 
             if root.tag in {"episodedetails", "season"}:
-                _set_or_create(root, "season", meta.season.strip())
+                _write_field("season", meta.season)
             if root.tag == "episodedetails":
-                _set_or_create(root, "episode", meta.episode.strip())
+                _write_field("episode", meta.episode)
 
-        if meta.studio.strip() or root.find("studio") is not None:
+        if meta.studio.strip() or (not preserve_existing and root.find("studio") is not None):
             _set_or_create(root, "studio", meta.studio.strip())
 
-        _set_unique_id(root, "imdb", meta.imdb_id.strip())
-        _set_unique_id(root, "tmdb", meta.tmdb_id.strip())
-        _set_unique_id(root, "tvdb", meta.tvdb_id.strip())
-        _set_unique_id(root, "youtube", meta.youtube_id.strip())
-        if meta.imdb_id.strip() or root.find("imdbid") is not None:
-            _set_or_create(root, "imdbid", meta.imdb_id.strip())
-        if meta.tmdb_id.strip() or root.find("tmdbid") is not None:
-            _set_or_create(root, "tmdbid", meta.tmdb_id.strip())
-        if meta.tvdb_id.strip() or root.find("tvdbid") is not None:
-            _set_or_create(root, "tvdbid", meta.tvdb_id.strip())
+        for id_type, raw_id in (
+            ("imdb", meta.imdb_id),
+            ("tmdb", meta.tmdb_id),
+            ("tvdb", meta.tvdb_id),
+            ("youtube", meta.youtube_id),
+        ):
+            cleaned_id = raw_id.strip()
+            if cleaned_id or not preserve_existing:
+                _set_unique_id(root, id_type, cleaned_id)
+        for legacy_tag, raw_id in (
+            ("imdbid", meta.imdb_id),
+            ("tmdbid", meta.tmdb_id),
+            ("tvdbid", meta.tvdb_id),
+        ):
+            cleaned_id = raw_id.strip()
+            if cleaned_id or (not preserve_existing and root.find(legacy_tag) is not None):
+                _set_or_create(root, legacy_tag, cleaned_id)
 
-        for tag_name in ("tag", "genre"):
-            for existing in list(root.findall(tag_name)):
-                root.remove(existing)
-        for value in meta.tags:
-            cleaned = value.strip()
-            if cleaned:
-                el = ET.SubElement(root, "tag")
-                el.text = cleaned
-        for value in meta.genres:
-            cleaned = value.strip()
-            if cleaned:
-                el = ET.SubElement(root, "genre")
-                el.text = cleaned
-
-        _set_or_create(root, "lockdata", "true" if meta.lockdata else "false")
+        if preserve_existing:
+            _merge_tag_values(root, "tag", meta.tags)
+            _merge_tag_values(root, "genre", meta.genres)
+            if root.find("lockdata") is None:
+                _set_or_create(root, "lockdata", "true" if meta.lockdata else "false")
+        else:
+            for tag_name in ("tag", "genre"):
+                for existing in list(root.findall(tag_name)):
+                    root.remove(existing)
+            for value in meta.tags:
+                cleaned = value.strip()
+                if cleaned:
+                    el = ET.SubElement(root, "tag")
+                    el.text = cleaned
+            for value in meta.genres:
+                cleaned = value.strip()
+                if cleaned:
+                    el = ET.SubElement(root, "genre")
+                    el.text = cleaned
+            _set_or_create(root, "lockdata", "true" if meta.lockdata else "false")
         return _serialize_tree(root)
 
     @staticmethod
@@ -288,7 +329,7 @@ class NfoStore:
             studio=(info.channel or info.uploader).strip(),
             lockdata=False,
         )
-        return NfoStore.build_xml(meta, existing_path=nfo_path)
+        return NfoStore.build_xml(meta, existing_path=nfo_path, preserve_existing=True)
 
     @staticmethod
     def from_ytdlp_music_video(nfo_path: Path, info: YtDlpMetadata, artist: str) -> str:
@@ -304,7 +345,7 @@ class NfoStore:
             genres=["Music Video"],
             lockdata=False,
         )
-        return NfoStore.build_xml(meta, existing_path=nfo_path)
+        return NfoStore.build_xml(meta, existing_path=nfo_path, preserve_existing=True)
 
     @staticmethod
     def from_sonarr_series(nfo_path: Path, series: SonarrSeries) -> str:
@@ -318,7 +359,7 @@ class NfoStore:
             tvdb_id=str(series.tvdb_id) if series.tvdb_id else "",
             lockdata=False,
         )
-        return NfoStore.build_xml(meta, existing_path=nfo_path)
+        return NfoStore.build_xml(meta, existing_path=nfo_path, preserve_existing=True)
 
     @staticmethod
     def from_sonarr_episode(nfo_path: Path, episode: SonarrEpisode) -> str:
@@ -333,7 +374,7 @@ class NfoStore:
             episode=str(episode.episode_number),
             lockdata=False,
         )
-        return NfoStore.build_xml(meta, existing_path=nfo_path)
+        return NfoStore.build_xml(meta, existing_path=nfo_path, preserve_existing=True)
 
     @staticmethod
     def from_radarr_movie(nfo_path: Path, movie: RadarrMovie) -> str:
@@ -347,7 +388,7 @@ class NfoStore:
             tmdb_id=str(movie.tmdb_id) if movie.tmdb_id else "",
             lockdata=False,
         )
-        return NfoStore.build_xml(meta, existing_path=nfo_path)
+        return NfoStore.build_xml(meta, existing_path=nfo_path, preserve_existing=True)
 
     @staticmethod
     def read_music_album_fields(
@@ -423,7 +464,7 @@ class NfoStore:
 
         norm_genres = _dedupe_values(genres)
         if norm_genres:
-            _replace_tag_values(root, "genre", norm_genres)
+            _merge_tag_values(root, "genre", norm_genres)
 
         return _serialize_tree(root)
 
@@ -492,7 +533,7 @@ class NfoStore:
 
         norm_genres = _dedupe_values(genres)
         if norm_genres:
-            _replace_tag_values(root, "genre", norm_genres)
+            _merge_tag_values(root, "genre", norm_genres)
 
         return _serialize_tree(root)
 

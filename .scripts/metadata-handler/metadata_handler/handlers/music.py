@@ -134,9 +134,8 @@ def album_nfo_drift(
         != sorted(v.lower() for v in artists)
     ):
         drifted.append("artist")
-    if genres and sorted(v.lower() for v in ex_genres) != sorted(
-        v.lower() for v in genres
-    ):
+    ex_genre_keys = {v.lower() for v in ex_genres}
+    if genres and any(v.lower() not in ex_genre_keys for v in genres):
         drifted.append("genre")
     return drifted
 
@@ -155,9 +154,8 @@ def artist_nfo_drift(
     drifted: list[str] = []
     if name and ex_name != name:
         drifted.append("name")
-    if genres and sorted(v.lower() for v in ex_genres) != sorted(
-        v.lower() for v in genres
-    ):
+    ex_genre_keys = {v.lower() for v in ex_genres}
+    if genres and any(v.lower() not in ex_genre_keys for v in genres):
         drifted.append("genre")
     return drifted
 
