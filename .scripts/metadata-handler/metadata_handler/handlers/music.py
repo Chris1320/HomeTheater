@@ -502,16 +502,6 @@ class MusicHandler(LibraryHandler):
                     fix_kind="generate_album_nfo" if units else "",
                 )
             )
-        if cover is None and album_dir.name != "[standalone recordings]" and units:
-            album_issues.append(
-                Issue(
-                    code="missing_artwork",
-                    severity="warning",
-                    message="Missing cover image.",
-                    path=f"{rel_album}/cover.jpg",
-                    fixable=False,
-                )
-            )
         return (
             SeasonGroup(
                 season_number=index,
