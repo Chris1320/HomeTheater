@@ -190,16 +190,6 @@ class MusicVideosHandler(LibraryHandler):
         check_orphan_sidecars(unmatched, root.path, frozenset(), issues)
 
         info_path, info_meta = load_ytdlp_info(mv_dir, video.stem)
-        if info_path is None:
-            issues.append(
-                Issue(
-                    code="missing_info_json",
-                    severity="warning",
-                    message="Missing yt-dlp .info.json metadata file.",
-                    path=f"{rel_dir}/{video.stem}.info.json",
-                    fixable=False,
-                )
-            )
 
         nfo_candidate = mv_dir / f"{video.stem}.nfo"
         nfo_path = nfo_candidate if nfo_candidate.is_file() else None
