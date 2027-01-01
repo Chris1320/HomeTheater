@@ -3,14 +3,14 @@
   "name": "HomeTheater - Announce New Media to Discord",
   "description": "Receives Jellyfin ItemAdded webhooks, classifies media by Jellyfin library/path, and posts role-mention embeds to category Discord channels.",
   "active": true,
-  "activeVersionId": "79870eae-add5-4b42-bfe1-b5eeffe6fc72",
+  "activeVersionId": "0883d0de-a67a-4320-bc24-218f2e4d4dc9",
   "createdAt": "2026-12-29T15:55:00.078Z",
-  "updatedAt": "2026-12-29T20:15:53.992Z",
+  "updatedAt": "2027-01-01T18:07:55.882Z",
   "isArchived": false,
-  "versionId": "79870eae-add5-4b42-bfe1-b5eeffe6fc72",
-  "versionCounter": 45,
+  "versionId": "0883d0de-a67a-4320-bc24-218f2e4d4dc9",
+  "versionCounter": 49,
   "sourceWorkflowId": null,
-  "triggerCount": 1,
+  "triggerCount": 2,
   "nodes": [
     {
       "parameters": {
@@ -37,7 +37,7 @@
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        432,
+        416,
         0
       ]
     },
@@ -192,7 +192,7 @@
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.4,
       "position": [
-        672,
+        640,
         0
       ]
     },
@@ -256,7 +256,7 @@
       "waitBetweenTries": 1500,
       "position": [
         928,
-        -16
+        -32
       ],
       "credentials": {
         "httpHeaderAuth": {
@@ -268,7 +268,7 @@
     },
     {
       "parameters": {
-        "jsCode": "/**\n * @param {string} skipReason\n * @param {number} [pollAttempts]\n * @param {string} [metadataStatus]\n */\nfunction skipAnnounce(skipReason, pollAttempts = 0, metadataStatus = '') {\n  return [\n    {\n      json: {\n        shouldAnnounce: false,\n        skipReason,\n        category: '',\n        channelId: '',\n        roleId: '',\n        content: '',\n        embed: null,\n        discordPayload: null,\n        pollAttempts,\n        metadataStatus,\n      },\n    },\n  ];\n}\n\n/**\n * @param {any} text\n * @param {number} maxLen\n * @returns {string}\n */\nfunction truncate(text, maxLen) {\n  const s = String(text || '').replace(/\\s+/g, ' ').trim();\n  if (!s) return '';\n  return s.length > maxLen ? s.slice(0, maxLen - 3).trimEnd() + '...' : s;\n}\n\n/**\n * @param {Record<string, any>} payload\n * @param {Record<string, any> | null} detailItem\n * @returns {string}\n */\nfunction formatRuntime(payload, detailItem) {\n  const detailTicks = Number(detailItem?.RunTimeTicks || 0);\n  if (Number.isFinite(detailTicks) && detailTicks > 0) {\n    const totalMins = Math.round(detailTicks / 600000000);\n    const hours = Math.floor(totalMins / 60);\n    const mins = totalMins % 60;\n    if (hours > 0 && mins > 0) return hours + 'h ' + mins + 'm';\n    if (hours > 0) return hours + 'h';\n    if (mins > 0) return mins + 'm';\n  }\n  const raw = String(payload.RunTime || '').trim();\n  const match = raw.match(/^(\\d+):(\\d+)(?::(\\d+))?$/);\n  if (match) {\n    const hours = Number(match[1]);\n    const mins = Number(match[2]);\n    if (hours > 0 && mins > 0) return hours + 'h ' + mins + 'm';\n    if (hours > 0) return hours + 'h';\n    if (mins > 0) return mins + 'm';\n  }\n  const payloadTicks = Number(payload.RunTimeTicks || 0);\n  if (Number.isFinite(payloadTicks) && payloadTicks > 0) {\n    const totalMins = Math.round(payloadTicks / 600000000);\n    const hours = Math.floor(totalMins / 60);\n    const mins = totalMins % 60;\n    if (hours > 0 && mins > 0) return hours + 'h ' + mins + 'm';\n    if (hours > 0) return hours + 'h';\n    if (mins > 0) return mins + 'm';\n  }\n  return '';\n}\n\n/**\n * @param {any} n\n * @returns {string}\n */\nfunction pad2(n) {\n  const num = Number(n);\n  if (!Number.isFinite(num) || num < 0) return '';\n  return String(Math.floor(num)).padStart(2, '0');\n}\n\nfunction main() {\n  const cfg = $('Configuration').first()?.json ?? {};\n  const parsed = $('Convert to JSON').first()?.json ?? {};\n  const ancResp = $input.first()?.json ?? {};\n  const finalDetails = $('Lock Final Details').first()?.json ?? {};\n\n  const pollAttempts = Number(finalDetails.attempt || 1);\n  const metadataStatus = String(finalDetails.waitReason || '');\n\n  const jellyfinUrl = String(cfg.jellyfinUrl || '').trim().replace(/\\/+$/, '');\n  const itemId = String(parsed.itemId || '').trim();\n  const itemType = String(parsed.itemType || '').trim();\n  /** @type {Record<string, any>} */\n  const payload = parsed.payload && typeof parsed.payload === 'object' ? parsed.payload : {};\n\n  const ancStatus = Number(ancResp.statusCode || 0);\n  const ancBody = ancResp.body !== undefined ? ancResp.body : ancResp;\n  /** @type {Array<Record<string, any>>} */\n  const ancestors =\n    ancStatus === 200 && Array.isArray(ancBody) ? ancBody : [];\n\n  /** @type {Record<string, any> | null} */\n  const detailItem =\n    finalDetails.detailItem && typeof finalDetails.detailItem === 'object'\n      ? finalDetails.detailItem\n      : null;\n\n  if (finalDetails.itemMissing || (ancestors.length === 0 && !detailItem)) {\n    return skipAnnounce('Item not verified on Jellyfin.', pollAttempts, metadataStatus);\n  }\n\n  const collectionFolder =\n    ancestors.find((a) => a && a.Type === 'CollectionFolder') ||\n    ancestors.find((a) => a && a.Type === 'Folder' && a.Name && a.Name !== 'Media Folders') ||\n    null;\n  const seriesAncestor = ancestors.find((a) => a && a.Type === 'Series') || null;\n  const albumAncestor = ancestors.find((a) => a && a.Type === 'MusicAlbum') || null;\n\n  const libraryName = String(collectionFolder?.Name || '').trim();\n  const collectionType = String(collectionFolder?.CollectionType || '').trim().toLowerCase();\n  const itemPath = String(detailItem?.Path || '').trim();\n  const matchTarget = (libraryName + ' ' + itemPath).toLowerCase();\n\n  let category = '';\n  let noun = '';\n  let channelId = '';\n  let roleId = '';\n  let color = 6514417;\n\n  if (/\\banime\\b/i.test(matchTarget)) {\n    if (itemType !== 'Movie' && itemType !== 'Episode') {\n      return skipAnnounce('Skipped non-video Anime itemType: ' + itemType, pollAttempts, metadataStatus);\n    }\n    category = 'anime';\n    noun = itemType === 'Movie' ? 'anime movie' : 'anime episode';\n    channelId = String(cfg.animeChannelId || '');\n    roleId = String(cfg.animeRoleId || '');\n    color = 15485081;\n  } else if (/\\bpodcasts?\\b/i.test(matchTarget)) {\n    if (itemType !== 'Episode' && itemType !== 'Audio' && itemType !== 'AudioBook') {\n      return skipAnnounce('Skipped Podcast itemType: ' + itemType, pollAttempts, metadataStatus);\n    }\n    category = 'podcasts';\n    noun = 'podcast episode';\n    channelId = String(cfg.podcastsChannelId || '');\n    roleId = String(cfg.podcastsRoleId || '');\n    color = 9133302;\n  } else if (\n    /\\b(books?|audiobooks?|comics?|manga)\\b/i.test(matchTarget) ||\n    collectionType === 'books' ||\n    itemType === 'Book' ||\n    itemType === 'AudioBook'\n  ) {\n    if (itemType !== 'Book' && itemType !== 'AudioBook') {\n      return skipAnnounce('Skipped Books itemType: ' + itemType, pollAttempts, metadataStatus);\n    }\n    category = 'books';\n    noun = itemType === 'AudioBook' ? 'audiobook' : 'book';\n    channelId = String(cfg.booksChannelId || '');\n    roleId = String(cfg.booksRoleId || '');\n    color = 16096779;\n  } else if (\n    /\\bmusic\\b/i.test(matchTarget) ||\n    collectionType === 'music' ||\n    itemType === 'MusicAlbum'\n  ) {\n    if (itemType !== 'MusicAlbum') {\n      return skipAnnounce('Skipped individual Music itemType: ' + itemType, pollAttempts, metadataStatus);\n    }\n    category = 'music';\n    noun = 'album';\n    channelId = String(cfg.musicChannelId || '');\n    roleId = String(cfg.musicRoleId || '');\n    color = 1096065;\n  } else if (itemType === 'Movie') {\n    category = 'movies';\n    noun = 'movie';\n    channelId = String(cfg.moviesChannelId || '');\n    roleId = String(cfg.moviesRoleId || '');\n    color = 6514417;\n  } else if (itemType === 'Episode') {\n    category = 'tv_shows';\n    noun = 'episode';\n    channelId = String(cfg.tvShowsChannelId || '');\n    roleId = String(cfg.tvShowsRoleId || '');\n    color = 3900150;\n  } else {\n    return skipAnnounce('Unmatched category for itemType: ' + itemType, pollAttempts, metadataStatus);\n  }\n\n  if (!channelId || !roleId) {\n    return skipAnnounce('Missing channelId or roleId for category: ' + category, pollAttempts, metadataStatus);\n  }\n\n  const serverName = String(payload.ServerName || 'Thirio').trim() || 'Thirio';\n  const itemName = String(detailItem?.Name || payload.Name || 'Untitled').trim();\n  const year = detailItem?.ProductionYear || payload.Year || '';\n  const yearSuffix = year ? ' (' + String(year) + ')' : '';\n  const seriesName = String(\n    detailItem?.SeriesName || seriesAncestor?.Name || payload.SeriesName || ''\n  ).trim();\n  const artist = String(\n    detailItem?.AlbumArtist ||\n      (Array.isArray(detailItem?.Artists) ? detailItem.Artists[0] : '') ||\n      payload.AlbumArtist ||\n      ''\n  ).trim();\n  const albumName = String(\n    detailItem?.Album || albumAncestor?.Name || payload.Album || ''\n  ).trim();\n\n  let title = itemName + yearSuffix;\n  if (category === 'podcasts') {\n    const showName = seriesName || albumName || artist;\n    title = showName ? showName + ' - ' + itemName : itemName;\n  } else if (itemType === 'Episode') {\n    const seasonPad = pad2(\n      detailItem?.ParentIndexNumber ?? payload.SeasonNumber\n    );\n    const epPad = pad2(detailItem?.IndexNumber ?? payload.EpisodeNumber);\n    const code = seasonPad && epPad ? 'S' + seasonPad + 'E' + epPad : '';\n    const parts = [seriesName, code, itemName].filter(Boolean);\n    title = parts.join(' - ') || itemName;\n  } else if (itemType === 'MusicAlbum' || itemType === 'Book' || itemType === 'AudioBook') {\n    title = (artist ? artist + ' - ' : '') + itemName + yearSuffix;\n  }\n\n  const content = '<@&' + roleId + '> New ' + noun + ' added to **' + serverName + '**!';\n  const overview = truncate(detailItem?.Overview || payload.Overview || '', 350);\n  const runtime = formatRuntime(payload, detailItem);\n  const videoTitle = String(payload.Video_0_Title || '').trim();\n  const audioTitle = String(payload.Audio_0_Title || '').trim();\n  const quality = [videoTitle, audioTitle].filter(Boolean).join(' | ');\n\n  /** @type {string[]} */\n  let genreList = [];\n  if (Array.isArray(detailItem?.Genres) && detailItem.Genres.length > 0) {\n    genreList = detailItem.Genres.map((/** @type {any} */ g) => String(g || '').trim()).filter(Boolean);\n  } else if (typeof payload.Genres === 'string' && payload.Genres.trim()) {\n    genreList = payload.Genres.split(',').map((g) => g.trim()).filter(Boolean);\n  }\n  const genresText = genreList.slice(0, 4).join(', ');\n\n  /** @type {Array<{ name: string, value: string, inline: boolean }>} */\n  const fields = [];\n  if (runtime) fields.push({ name: 'Runtime', value: runtime, inline: true });\n  if (quality) fields.push({ name: 'Quality', value: truncate(quality, 120), inline: true });\n  if (genresText) fields.push({ name: 'Genres', value: genresText, inline: true });\n  if (libraryName) fields.push({ name: 'Library', value: libraryName, inline: true });\n\n  const rawTs = payload.UtcTimestamp ? new Date(String(payload.UtcTimestamp)) : new Date();\n  const timestamp = isNaN(rawTs.getTime()) ? new Date().toISOString() : rawTs.toISOString();\n\n  /** @type {Record<string, any>} */\n  const embed = {\n    title: truncate(title, 250),\n    color,\n    footer: {\n      text: serverName + (libraryName ? ' | ' + libraryName : ''),\n    },\n    timestamp,\n  };\n  if (jellyfinUrl) {\n    embed.url = jellyfinUrl + '/web/#/details?id=' + encodeURIComponent(itemId);\n  }\n  if (overview) {\n    embed.description = overview;\n  }\n  if (fields.length > 0) {\n    embed.fields = fields;\n  }\n\n  const hasItemPrimary = Boolean(detailItem?.ImageTags?.Primary);\n  const seriesThumbId = String(\n    detailItem?.SeriesId || seriesAncestor?.Id || ''\n  ).trim();\n  const hasSeriesPrimary = Boolean(\n    detailItem?.SeriesPrimaryImageTag || seriesAncestor?.ImageTags?.Primary\n  );\n  const albumThumbId = String(\n    detailItem?.AlbumId || albumAncestor?.Id || ''\n  ).trim();\n  const hasAlbumPrimary = Boolean(detailItem?.AlbumPrimaryImageTag);\n\n  if (jellyfinUrl) {\n    if (itemType === 'Episode' && category !== 'podcasts') {\n      if (hasItemPrimary) {\n        embed.image = {\n          url: jellyfinUrl + '/Items/' + encodeURIComponent(itemId) + '/Images/Primary?maxWidth=800',\n        };\n      }\n      if (seriesThumbId && hasSeriesPrimary) {\n        embed.thumbnail = {\n          url: jellyfinUrl + '/Items/' + encodeURIComponent(seriesThumbId) + '/Images/Primary?maxWidth=300',\n        };\n      }\n    } else if (hasItemPrimary) {\n      embed.thumbnail = {\n        url: jellyfinUrl + '/Items/' + encodeURIComponent(itemId) + '/Images/Primary?maxWidth=300',\n      };\n    } else if (seriesThumbId && hasSeriesPrimary) {\n      embed.thumbnail = {\n        url: jellyfinUrl + '/Items/' + encodeURIComponent(seriesThumbId) + '/Images/Primary?maxWidth=300',\n      };\n    } else if (albumThumbId && hasAlbumPrimary) {\n      embed.thumbnail = {\n        url: jellyfinUrl + '/Items/' + encodeURIComponent(albumThumbId) + '/Images/Primary?maxWidth=300',\n      };\n    }\n  }\n\n  const discordPayload = {\n    content,\n    embeds: [embed],\n    allowed_mentions: {\n      roles: [roleId],\n    },\n  };\n\n  return [\n    {\n      json: {\n        shouldAnnounce: true,\n        skipReason: '',\n        category,\n        channelId,\n        roleId,\n        content,\n        embed,\n        discordPayload,\n        pollAttempts,\n        metadataStatus,\n      },\n    },\n  ];\n}\n\n// @ts-ignore Top-level return in n8n execution scope\nreturn main();"
+        "jsCode": "/**\n * @param {string} skipReason\n * @param {number} [pollAttempts]\n * @param {string} [metadataStatus]\n */\nfunction skipAnnounce(skipReason, pollAttempts = 0, metadataStatus = '') {\n  return [\n    {\n      json: {\n        shouldAnnounce: false,\n        shouldQueue: false,\n        queueRow: null,\n        skipReason,\n        category: '',\n        channelId: '',\n        roleId: '',\n        content: '',\n        embed: null,\n        discordPayload: null,\n        pollAttempts,\n        metadataStatus,\n      },\n    },\n  ];\n}\n\n/**\n * @param {any} text\n * @param {number} maxLen\n * @returns {string}\n */\nfunction truncate(text, maxLen) {\n  const s = String(text || '').replace(/\\s+/g, ' ').trim();\n  if (!s) return '';\n  return s.length > maxLen ? s.slice(0, maxLen - 3).trimEnd() + '...' : s;\n}\n\n/**\n * @param {Record<string, any>} payload\n * @param {Record<string, any> | null} detailItem\n * @returns {string}\n */\nfunction formatRuntime(payload, detailItem) {\n  const detailTicks = Number(detailItem?.RunTimeTicks || 0);\n  if (Number.isFinite(detailTicks) && detailTicks > 0) {\n    const totalMins = Math.round(detailTicks / 600000000);\n    const hours = Math.floor(totalMins / 60);\n    const mins = totalMins % 60;\n    if (hours > 0 && mins > 0) return hours + 'h ' + mins + 'm';\n    if (hours > 0) return hours + 'h';\n    if (mins > 0) return mins + 'm';\n  }\n  const raw = String(payload.RunTime || '').trim();\n  const match = raw.match(/^(\\d+):(\\d+)(?::(\\d+))?$/);\n  if (match) {\n    const hours = Number(match[1]);\n    const mins = Number(match[2]);\n    if (hours > 0 && mins > 0) return hours + 'h ' + mins + 'm';\n    if (hours > 0) return hours + 'h';\n    if (mins > 0) return mins + 'm';\n  }\n  const payloadTicks = Number(payload.RunTimeTicks || 0);\n  if (Number.isFinite(payloadTicks) && payloadTicks > 0) {\n    const totalMins = Math.round(payloadTicks / 600000000);\n    const hours = Math.floor(totalMins / 60);\n    const mins = totalMins % 60;\n    if (hours > 0 && mins > 0) return hours + 'h ' + mins + 'm';\n    if (hours > 0) return hours + 'h';\n    if (mins > 0) return mins + 'm';\n  }\n  return '';\n}\n\n/**\n * @param {any} raw\n * @returns {number}\n */\nfunction toIndexNum(raw) {\n  if (raw === undefined || raw === null || raw === '') return -1;\n  const num = Number(raw);\n  if (!Number.isFinite(num) || num < 0) return -1;\n  return Math.floor(num);\n}\n\n/**\n * @param {any} n\n * @returns {string}\n */\nfunction pad2(n) {\n  const num = toIndexNum(n);\n  if (num < 0) return '';\n  return String(num).padStart(2, '0');\n}\n\nfunction main() {\n  const cfg = $('Configuration').first()?.json ?? {};\n  const parsed = $('Convert to JSON').first()?.json ?? {};\n  const ancResp = $input.first()?.json ?? {};\n  const finalDetails = $('Lock Final Details').first()?.json ?? {};\n\n  const pollAttempts = Number(finalDetails.attempt || 1);\n  const metadataStatus = String(finalDetails.waitReason || '');\n\n  const jellyfinUrl = String(cfg.jellyfinUrl || '').trim().replace(/\\/+$/, '');\n  const itemId = String(parsed.itemId || '').trim();\n  const itemType = String(parsed.itemType || '').trim();\n  /** @type {Record<string, any>} */\n  const payload = parsed.payload && typeof parsed.payload === 'object' ? parsed.payload : {};\n\n  const ancStatus = Number(ancResp.statusCode || 0);\n  const ancBody = ancResp.body !== undefined ? ancResp.body : ancResp;\n  /** @type {Array<Record<string, any>>} */\n  const ancestors =\n    ancStatus === 200 && Array.isArray(ancBody) ? ancBody : [];\n\n  /** @type {Record<string, any> | null} */\n  const detailItem =\n    finalDetails.detailItem && typeof finalDetails.detailItem === 'object'\n      ? finalDetails.detailItem\n      : null;\n\n  if (finalDetails.itemMissing || (ancestors.length === 0 && !detailItem)) {\n    return skipAnnounce('Item not verified on Jellyfin.', pollAttempts, metadataStatus);\n  }\n\n  const collectionFolder =\n    ancestors.find((a) => a && a.Type === 'CollectionFolder') ||\n    ancestors.find((a) => a && a.Type === 'Folder' && a.Name && a.Name !== 'Media Folders') ||\n    null;\n  const seriesAncestor = ancestors.find((a) => a && a.Type === 'Series') || null;\n  const seasonAncestor = ancestors.find((a) => a && a.Type === 'Season') || null;\n  const albumAncestor = ancestors.find((a) => a && a.Type === 'MusicAlbum') || null;\n\n  const libraryName = String(collectionFolder?.Name || '').trim();\n  const collectionType = String(collectionFolder?.CollectionType || '').trim().toLowerCase();\n  const itemPath = String(detailItem?.Path || '').trim();\n  const matchTarget = (libraryName + ' ' + itemPath).toLowerCase();\n\n  let category = '';\n  let noun = '';\n  let channelId = '';\n  let roleId = '';\n  let color = 6514417;\n\n  if (/\\banime\\b/i.test(matchTarget)) {\n    if (itemType !== 'Movie' && itemType !== 'Episode') {\n      return skipAnnounce('Skipped non-video Anime itemType: ' + itemType, pollAttempts, metadataStatus);\n    }\n    category = 'anime';\n    noun = itemType === 'Movie' ? 'anime movie' : 'anime episode';\n    channelId = String(cfg.animeChannelId || '');\n    roleId = String(cfg.animeRoleId || '');\n    color = 15485081;\n  } else if (/\\bpodcasts?\\b/i.test(matchTarget)) {\n    if (itemType !== 'Episode' && itemType !== 'Audio' && itemType !== 'AudioBook') {\n      return skipAnnounce('Skipped Podcast itemType: ' + itemType, pollAttempts, metadataStatus);\n    }\n    category = 'podcasts';\n    noun = 'podcast episode';\n    channelId = String(cfg.podcastsChannelId || '');\n    roleId = String(cfg.podcastsRoleId || '');\n    color = 9133302;\n  } else if (\n    /\\b(books?|audiobooks?|comics?|manga)\\b/i.test(matchTarget) ||\n    collectionType === 'books' ||\n    itemType === 'Book' ||\n    itemType === 'AudioBook'\n  ) {\n    if (itemType !== 'Book' && itemType !== 'AudioBook') {\n      return skipAnnounce('Skipped Books itemType: ' + itemType, pollAttempts, metadataStatus);\n    }\n    category = 'books';\n    noun = itemType === 'AudioBook' ? 'audiobook' : 'book';\n    channelId = String(cfg.booksChannelId || '');\n    roleId = String(cfg.booksRoleId || '');\n    color = 16096779;\n  } else if (\n    /\\bmusic\\b/i.test(matchTarget) ||\n    collectionType === 'music' ||\n    itemType === 'MusicAlbum'\n  ) {\n    if (itemType !== 'MusicAlbum') {\n      return skipAnnounce('Skipped individual Music itemType: ' + itemType, pollAttempts, metadataStatus);\n    }\n    category = 'music';\n    noun = 'album';\n    channelId = String(cfg.musicChannelId || '');\n    roleId = String(cfg.musicRoleId || '');\n    color = 1096065;\n  } else if (itemType === 'Movie') {\n    category = 'movies';\n    noun = 'movie';\n    channelId = String(cfg.moviesChannelId || '');\n    roleId = String(cfg.moviesRoleId || '');\n    color = 6514417;\n  } else if (itemType === 'Episode') {\n    category = 'tv_shows';\n    noun = 'episode';\n    channelId = String(cfg.tvShowsChannelId || '');\n    roleId = String(cfg.tvShowsRoleId || '');\n    color = 3900150;\n  } else {\n    return skipAnnounce('Unmatched category for itemType: ' + itemType, pollAttempts, metadataStatus);\n  }\n\n  if (!channelId || !roleId) {\n    return skipAnnounce('Missing channelId or roleId for category: ' + category, pollAttempts, metadataStatus);\n  }\n\n  const serverName = String(payload.ServerName || 'Thirio').trim() || 'Thirio';\n  const itemName = String(detailItem?.Name || payload.Name || 'Untitled').trim();\n  const year = detailItem?.ProductionYear || payload.Year || '';\n  const yearSuffix = year ? ' (' + String(year) + ')' : '';\n  const seriesName = String(\n    detailItem?.SeriesName || seriesAncestor?.Name || payload.SeriesName || ''\n  ).trim();\n  const artist = String(\n    detailItem?.AlbumArtist ||\n      (Array.isArray(detailItem?.Artists) ? detailItem.Artists[0] : '') ||\n      payload.AlbumArtist ||\n      ''\n  ).trim();\n  const albumName = String(\n    detailItem?.Album || albumAncestor?.Name || payload.Album || ''\n  ).trim();\n\n  const seasonNum = toIndexNum(detailItem?.ParentIndexNumber ?? payload.SeasonNumber);\n  const episodeNum = toIndexNum(detailItem?.IndexNumber ?? payload.EpisodeNumber);\n\n  let title = itemName + yearSuffix;\n  if (category === 'podcasts') {\n    const showName = seriesName || albumName || artist;\n    title = showName ? showName + ' - ' + itemName : itemName;\n  } else if (itemType === 'Episode') {\n    const seasonPad = pad2(seasonNum);\n    const epPad = pad2(episodeNum);\n    const code = seasonPad && epPad ? 'S' + seasonPad + 'E' + epPad : '';\n    const parts = [seriesName, code, itemName].filter(Boolean);\n    title = parts.join(' - ') || itemName;\n  } else if (itemType === 'MusicAlbum' || itemType === 'Book' || itemType === 'AudioBook') {\n    title = (artist ? artist + ' - ' : '') + itemName + yearSuffix;\n  }\n\n  const content = '<@&' + roleId + '> New ' + noun + ' added to **' + serverName + '**!';\n  const overview = truncate(detailItem?.Overview || payload.Overview || '', 350);\n  const runtime = formatRuntime(payload, detailItem);\n  const videoTitle = String(payload.Video_0_Title || '').trim();\n  const audioTitle = String(payload.Audio_0_Title || '').trim();\n  const quality = [videoTitle, audioTitle].filter(Boolean).join(' | ');\n\n  /** @type {string[]} */\n  let genreList = [];\n  if (Array.isArray(detailItem?.Genres) && detailItem.Genres.length > 0) {\n    genreList = detailItem.Genres.map((/** @type {any} */ g) => String(g || '').trim()).filter(Boolean);\n  } else if (typeof payload.Genres === 'string' && payload.Genres.trim()) {\n    genreList = payload.Genres.split(',').map((g) => g.trim()).filter(Boolean);\n  }\n  const genresText = genreList.slice(0, 4).join(', ');\n\n  /** @type {Array<{ name: string, value: string, inline: boolean }>} */\n  const fields = [];\n  if (runtime) fields.push({ name: 'Runtime', value: runtime, inline: true });\n  if (quality) fields.push({ name: 'Quality', value: truncate(quality, 120), inline: true });\n  if (genresText) fields.push({ name: 'Genres', value: genresText, inline: true });\n  if (libraryName) fields.push({ name: 'Library', value: libraryName, inline: true });\n\n  const rawTs = payload.UtcTimestamp ? new Date(String(payload.UtcTimestamp)) : new Date();\n  const timestamp = isNaN(rawTs.getTime()) ? new Date().toISOString() : rawTs.toISOString();\n\n  /** @type {Record<string, any>} */\n  const embed = {\n    title: truncate(title, 250),\n    color,\n    footer: {\n      text: serverName + (libraryName ? ' | ' + libraryName : ''),\n    },\n    timestamp,\n  };\n  if (jellyfinUrl) {\n    embed.url = jellyfinUrl + '/web/#/details?id=' + encodeURIComponent(itemId);\n  }\n  if (overview) {\n    embed.description = overview;\n  }\n  if (fields.length > 0) {\n    embed.fields = fields;\n  }\n\n  const hasItemPrimary = Boolean(detailItem?.ImageTags?.Primary);\n  const seriesThumbId = String(\n    detailItem?.SeriesId || seriesAncestor?.Id || ''\n  ).trim();\n  const hasSeriesPrimary = Boolean(\n    detailItem?.SeriesPrimaryImageTag || seriesAncestor?.ImageTags?.Primary\n  );\n  const albumThumbId = String(\n    detailItem?.AlbumId || albumAncestor?.Id || ''\n  ).trim();\n  const hasAlbumPrimary = Boolean(detailItem?.AlbumPrimaryImageTag);\n\n  if (jellyfinUrl) {\n    if (itemType === 'Episode' && category !== 'podcasts') {\n      if (hasItemPrimary) {\n        embed.image = {\n          url: jellyfinUrl + '/Items/' + encodeURIComponent(itemId) + '/Images/Primary?maxWidth=800',\n        };\n      }\n      if (seriesThumbId && hasSeriesPrimary) {\n        embed.thumbnail = {\n          url: jellyfinUrl + '/Items/' + encodeURIComponent(seriesThumbId) + '/Images/Primary?maxWidth=300',\n        };\n      }\n    } else if (hasItemPrimary) {\n      embed.thumbnail = {\n        url: jellyfinUrl + '/Items/' + encodeURIComponent(itemId) + '/Images/Primary?maxWidth=300',\n      };\n    } else if (seriesThumbId && hasSeriesPrimary) {\n      embed.thumbnail = {\n        url: jellyfinUrl + '/Items/' + encodeURIComponent(seriesThumbId) + '/Images/Primary?maxWidth=300',\n      };\n    } else if (albumThumbId && hasAlbumPrimary) {\n      embed.thumbnail = {\n        url: jellyfinUrl + '/Items/' + encodeURIComponent(albumThumbId) + '/Images/Primary?maxWidth=300',\n      };\n    }\n  }\n\n  const discordPayload = {\n    content,\n    embeds: [embed],\n    allowed_mentions: {\n      roles: [roleId],\n    },\n  };\n\n  const seasonId = String(detailItem?.SeasonId || seasonAncestor?.Id || '').trim();\n  const groupSeriesId =\n    category === 'podcasts'\n      ? String(\n          detailItem?.SeriesId ||\n            seriesAncestor?.Id ||\n            detailItem?.AlbumId ||\n            albumAncestor?.Id ||\n            ''\n        ).trim()\n      : String(detailItem?.SeriesId || seriesAncestor?.Id || '').trim();\n  const groupSeriesName =\n    seriesName || (category === 'podcasts' ? albumName || artist : '');\n  const shouldQueue = itemType === 'Episode' || category === 'podcasts';\n\n  let groupKey = category + ':item:' + itemId.toLowerCase();\n  if (groupSeriesId) {\n    groupKey = category + ':' + groupSeriesId.toLowerCase();\n  } else if (groupSeriesName) {\n    groupKey = category + ':name:' + groupSeriesName.toLowerCase();\n  }\n\n  const queueRow = shouldQueue\n    ? {\n        item_id: itemId,\n        group_key: groupKey,\n        category,\n        item_type: itemType,\n        channel_id: channelId,\n        role_id: roleId,\n        server_name: serverName,\n        library_name: libraryName,\n        series_id: groupSeriesId,\n        series_name: groupSeriesName,\n        season_id: seasonId,\n        season_number: seasonNum,\n        episode_number: episodeNum,\n        item_name: itemName,\n        queued_at_ms: Date.now(),\n        status: 'pending',\n        batch_id: '',\n        flushed_at_ms: 0,\n        item_json: JSON.stringify({\n          discordPayload,\n          quality,\n          genres: genreList,\n          year: year ? String(year) : '',\n          timestamp,\n          seriesThumbId,\n          hasSeriesPrimary,\n        }),\n      }\n    : null;\n\n  return [\n    {\n      json: {\n        shouldAnnounce: true,\n        shouldQueue,\n        queueRow,\n        skipReason: '',\n        category,\n        channelId,\n        roleId,\n        content,\n        embed,\n        discordPayload,\n        pollAttempts,\n        metadataStatus,\n      },\n    },\n  ];\n}\n\n// @ts-ignore Top-level return in n8n execution scope\nreturn main();"
       },
       "id": "c3a61365-ef48-4c9e-b81b-6b14fd28bd36",
       "name": "Classify & Build Announcement",
@@ -314,9 +314,9 @@
     },
     {
       "parameters": {
-        "content": "## HomeTheater - Announce New Media to Discord\n\nReceives Jellyfin Webhook plugin `ItemAdded` events, polls Jellyfin (`GET /Items?ids=...&fields=Path,Overview,Genres,ProviderIds`) until metadata and artwork are ready (bounded by `metadataMaxAttempts` and `metadataWaitSeconds` in `Configuration`), classifies the item via `/Items/{id}/Ancestors`, and posts a role-mention embed linking to standard Jellyfin Web (`/web/#/details?id=...`).\n\n- Ensure `[Personal] HomeTheater` bot has **View Channel**, **Send Messages**, and **Embed Links** on `#anime`, `#movies`, `#tv-shows`, `#books`, `#music`, and `#podcasts`.\n- Skips `Series`, `Season`, `MusicArtist`, and individual music `Audio` tracks without waiting.\n- `Lock Final Details` snapshots the final poll iteration before `Fetch Item Ancestors` so downstream nodes never read stale loop iteration 0.\n- Point Jellyfin's Webhook plugin (Generic destination, `Item Added`) to the production `Webhook` URL.",
-        "height": 260,
-        "width": 1120,
+        "content": "## HomeTheater - Announce New Media to Discord\n\nTop lane (Webhook): receives Jellyfin `ItemAdded` events, polls Jellyfin (`GET /Items?ids=...&fields=Path,Overview,Genres,ProviderIds`) until metadata/artwork are ready, classifies via `/Items/{id}/Ancestors`, and routes items:\n- **Immediate:** `Movie`, `MusicAlbum`, `Book`, `AudioBook` post straight to Discord.\n- **Batched:** `Episode` (TV/Anime) and `Podcast` items upsert into `HomeTheater - Pending Media Announcements` (`Gg06AEyEgMq5zT5B`) keyed by `item_id`.\n\nBottom lane (Every 1 Minute): debounces pending episodes per series (`batchQuietWindowSeconds = 180`, `batchMaxWaitSeconds = 900`, `staleFlushRecoveryMinutes = 10`).\n- Claims ready rows with a unique `batch_id` and `status = \"flushing\"`.\n- A single episode keeps its rich episode embed; multiple episodes group into one season or whole-series announcement linking to standard Jellyfin Web (`/web/#/details?id=...`).\n- Deletes rows by `batch_id` only after Discord returns HTTP 2xx so failed sends auto-recover without wiping newly arrived episodes.",
+        "height": 310,
+        "width": 1200,
         "color": 4
       },
       "id": "7d0928c1-da1c-4713-97a4-97591b32bab2",
@@ -325,7 +325,7 @@
       "typeVersion": 1,
       "position": [
         -48,
-        -416
+        -480
       ]
     },
     {
@@ -356,8 +356,8 @@
       "maxTries": 2,
       "waitBetweenTries": 2000,
       "position": [
-        2608,
-        0
+        2864,
+        96
       ],
       "credentials": {
         "discordBotApi": {
@@ -377,7 +377,7 @@
       "typeVersion": 2,
       "position": [
         1168,
-        -16
+        -32
       ]
     },
     {
@@ -411,7 +411,7 @@
       "typeVersion": 2.4,
       "position": [
         1408,
-        -16
+        -32
       ]
     },
     {
@@ -424,7 +424,7 @@
       "typeVersion": 1.3,
       "position": [
         1168,
-        224
+        208
       ],
       "webhookId": "7673d6a8-b393-4b2b-a914-5727bc6b1343"
     },
@@ -436,7 +436,584 @@
       "typeVersion": 1,
       "position": [
         1648,
+        -32
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "combinator": "and",
+          "conditions": [
+            {
+              "id": "should-batch-cond",
+              "leftValue": "={{ $json.shouldQueue }}",
+              "operator": {
+                "operation": "true",
+                "singleValue": true,
+                "type": "boolean"
+              },
+              "rightValue": true
+            }
+          ],
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 4
+          }
+        },
+        "options": {}
+      },
+      "id": "ada93205-a747-4823-afca-1c3c7af04621",
+      "name": "Should Batch Item?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.4,
+      "position": [
+        2608,
         -16
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "upsert",
+        "dataTableId": {
+          "__rl": true,
+          "cachedResultName": "HomeTheater - Pending Media Announcements",
+          "mode": "id",
+          "value": "Gg06AEyEgMq5zT5B"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "item_id",
+              "keyValue": "={{ $json.queueRow.item_id }}"
+            }
+          ]
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "schema": [
+            {
+              "canBeUsedToMatch": true,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "item_id",
+              "id": "item_id",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "canBeUsedToMatch": false,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "group_key",
+              "id": "group_key",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "canBeUsedToMatch": false,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "category",
+              "id": "category",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "canBeUsedToMatch": false,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "item_type",
+              "id": "item_type",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "canBeUsedToMatch": false,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "channel_id",
+              "id": "channel_id",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "canBeUsedToMatch": false,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "role_id",
+              "id": "role_id",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "canBeUsedToMatch": false,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "server_name",
+              "id": "server_name",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "canBeUsedToMatch": false,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "library_name",
+              "id": "library_name",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "canBeUsedToMatch": false,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "series_id",
+              "id": "series_id",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "canBeUsedToMatch": false,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "series_name",
+              "id": "series_name",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "canBeUsedToMatch": false,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "season_id",
+              "id": "season_id",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "canBeUsedToMatch": false,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "season_number",
+              "id": "season_number",
+              "required": false,
+              "type": "number"
+            },
+            {
+              "canBeUsedToMatch": false,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "episode_number",
+              "id": "episode_number",
+              "required": false,
+              "type": "number"
+            },
+            {
+              "canBeUsedToMatch": false,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "item_name",
+              "id": "item_name",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "canBeUsedToMatch": false,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "queued_at_ms",
+              "id": "queued_at_ms",
+              "required": false,
+              "type": "number"
+            },
+            {
+              "canBeUsedToMatch": false,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "status",
+              "id": "status",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "canBeUsedToMatch": false,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "batch_id",
+              "id": "batch_id",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "canBeUsedToMatch": false,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "flushed_at_ms",
+              "id": "flushed_at_ms",
+              "required": false,
+              "type": "number"
+            },
+            {
+              "canBeUsedToMatch": false,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "item_json",
+              "id": "item_json",
+              "required": false,
+              "type": "string"
+            }
+          ],
+          "value": {
+            "batch_id": "={{ $json.queueRow.batch_id }}",
+            "category": "={{ $json.queueRow.category }}",
+            "channel_id": "={{ $json.queueRow.channel_id }}",
+            "episode_number": "={{ $json.queueRow.episode_number }}",
+            "flushed_at_ms": "={{ $json.queueRow.flushed_at_ms }}",
+            "group_key": "={{ $json.queueRow.group_key }}",
+            "item_id": "={{ $json.queueRow.item_id }}",
+            "item_json": "={{ $json.queueRow.item_json }}",
+            "item_name": "={{ $json.queueRow.item_name }}",
+            "item_type": "={{ $json.queueRow.item_type }}",
+            "library_name": "={{ $json.queueRow.library_name }}",
+            "queued_at_ms": "={{ $json.queueRow.queued_at_ms }}",
+            "role_id": "={{ $json.queueRow.role_id }}",
+            "season_id": "={{ $json.queueRow.season_id }}",
+            "season_number": "={{ $json.queueRow.season_number }}",
+            "series_id": "={{ $json.queueRow.series_id }}",
+            "series_name": "={{ $json.queueRow.series_name }}",
+            "server_name": "={{ $json.queueRow.server_name }}",
+            "status": "={{ $json.queueRow.status }}"
+          }
+        },
+        "options": {}
+      },
+      "id": "13447605-b436-4635-b6a2-4648ffd53b8f",
+      "name": "Queue Episode Announcement",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        2864,
+        -128
+      ]
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 1
+            }
+          ]
+        }
+      },
+      "id": "6930b3b1-be12-46e5-bc52-ae2715e23af4",
+      "name": "Every 1 Minute",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.4,
+      "position": [
+        0,
+        544
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "fcfg-jf-url",
+              "name": "jellyfinUrl",
+              "type": "string",
+              "value": "https://watch.cheeseless.party"
+            },
+            {
+              "id": "fcfg-quiet",
+              "name": "batchQuietWindowSeconds",
+              "type": "number",
+              "value": 180
+            },
+            {
+              "id": "fcfg-max-wait",
+              "name": "batchMaxWaitSeconds",
+              "type": "number",
+              "value": 900
+            },
+            {
+              "id": "fcfg-stale",
+              "name": "staleFlushRecoveryMinutes",
+              "type": "number",
+              "value": 10
+            }
+          ]
+        },
+        "options": {
+          "dotNotation": false
+        }
+      },
+      "id": "e8ed4c60-5bc6-4a65-b14f-fdb7bd58cc6c",
+      "name": "Flush Configuration",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.5,
+      "position": [
+        240,
+        544
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "cachedResultName": "HomeTheater - Pending Media Announcements",
+          "mode": "id",
+          "value": "Gg06AEyEgMq5zT5B"
+        },
+        "returnAll": true
+      },
+      "id": "d6b9e3ce-317f-4cb1-aca5-737d9ff895f0",
+      "name": "Fetch Pending Announcements",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        480,
+        544
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "/**\n * @param {any} n\n * @returns {number}\n */\nfunction seasonSortKey(n) {\n  const num = Number(n);\n  if (!Number.isFinite(num) || num < 0) return 2000000;\n  if (num === 0) return 1000000;\n  return Math.floor(num);\n}\n\n/**\n * @param {any} n\n * @returns {number}\n */\nfunction episodeSortKey(n) {\n  const num = Number(n);\n  if (!Number.isFinite(num) || num < 0) return 1000000;\n  return Math.floor(num);\n}\n\nfunction main() {\n  const cfg = $('Flush Configuration').first()?.json ?? {};\n  const rawRows = $input.all().map((item) => item.json);\n  const now = Date.now();\n\n  const quietWindowSec = Math.max(\n    30,\n    Math.min(3600, Number(cfg.batchQuietWindowSeconds ?? 180) || 180)\n  );\n  const maxWaitSec = Math.max(\n    quietWindowSec,\n    Math.min(86400, Number(cfg.batchMaxWaitSeconds ?? 900) || 900)\n  );\n  const staleRecoveryMin = Math.max(\n    2,\n    Math.min(1440, Number(cfg.staleFlushRecoveryMinutes ?? 10) || 10)\n  );\n\n  const quietWindowMs = quietWindowSec * 1000;\n  const maxBatchWaitMs = maxWaitSec * 1000;\n  const staleRecoveryMs = staleRecoveryMin * 60 * 1000;\n\n  /** @type {Map<string, Map<string, Record<string, any>>>} */\n  const groups = new Map();\n\n  for (const row of rawRows) {\n    if (!row || typeof row !== 'object') continue;\n    const itemId = String(row.item_id || '').trim();\n    const groupKey = String(row.group_key || '').trim();\n    if (!itemId || !groupKey) continue;\n\n    const status = String(row.status || 'pending').trim().toLowerCase();\n    const flushedAtMs = Number(row.flushed_at_ms || 0);\n    const isPending = status === 'pending';\n    const isStaleFlushing =\n      status === 'flushing' &&\n      Number.isFinite(flushedAtMs) &&\n      flushedAtMs > 0 &&\n      now - flushedAtMs >= staleRecoveryMs;\n\n    if (!isPending && !isStaleFlushing) continue;\n\n    let itemMap = groups.get(groupKey);\n    if (!itemMap) {\n      itemMap = new Map();\n      groups.set(groupKey, itemMap);\n    }\n\n    const existing = itemMap.get(itemId);\n    const queuedAtMs = Number(row.queued_at_ms || 0);\n    const existingQueuedAtMs = existing ? Number(existing.queued_at_ms || 0) : -1;\n    if (!existing || queuedAtMs >= existingQueuedAtMs) {\n      itemMap.set(itemId, row);\n    }\n  }\n\n  /** @type {Array<{ json: Record<string, any> }>} */\n  const ready = [];\n\n  for (const [groupKey, itemMap] of groups.entries()) {\n    const rows = Array.from(itemMap.values());\n    if (rows.length === 0) continue;\n\n    let oldestQueuedMs = Infinity;\n    let newestQueuedMs = 0;\n    for (const r of rows) {\n      const q = Number(r.queued_at_ms || 0);\n      if (Number.isFinite(q) && q > 0) {\n        if (q < oldestQueuedMs) oldestQueuedMs = q;\n        if (q > newestQueuedMs) newestQueuedMs = q;\n      }\n    }\n    if (!Number.isFinite(oldestQueuedMs)) oldestQueuedMs = now;\n    if (newestQueuedMs <= 0) newestQueuedMs = oldestQueuedMs;\n\n    const quietElapsed = now - newestQueuedMs >= quietWindowMs;\n    const maxWaitElapsed = now - oldestQueuedMs >= maxBatchWaitMs;\n    if (!quietElapsed && !maxWaitElapsed) continue;\n\n    rows.sort((a, b) => {\n      const sDiff = seasonSortKey(a.season_number) - seasonSortKey(b.season_number);\n      if (sDiff !== 0) return sDiff;\n      const eDiff = episodeSortKey(a.episode_number) - episodeSortKey(b.episode_number);\n      if (eDiff !== 0) return eDiff;\n      return String(a.item_name || '').localeCompare(String(b.item_name || ''));\n    });\n\n    const first = rows[0];\n    const rand = Math.random().toString(16).slice(2, 10);\n    const batchId = 'batch_' + now.toString(36) + '_' + rand;\n\n    ready.push({\n      json: {\n        batchId,\n        flushedAtMs: now,\n        groupKey,\n        category: String(first.category || ''),\n        channelId: String(first.channel_id || ''),\n        roleId: String(first.role_id || ''),\n        serverName: String(first.server_name || 'Thirio'),\n        libraryName: String(first.library_name || ''),\n        seriesId: String(first.series_id || ''),\n        seriesName: String(first.series_name || ''),\n        firstItemId: String(first.item_id || ''),\n        episodeCount: rows.length,\n        itemIds: rows.map((r) => String(r.item_id || '')),\n        rows,\n      },\n    });\n  }\n\n  return ready;\n}\n\n// @ts-ignore Top-level return in n8n execution scope\nreturn main();"
+      },
+      "id": "42550d70-e09e-4b98-8e81-47e1bfe6423a",
+      "name": "Select Ready Batches",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        720,
+        544
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "function main() {\n  const batches = $input.all();\n  /** @type {Array<{ json: { itemId: string, batchId: string, flushedAtMs: number } }>} */\n  const out = [];\n\n  for (const item of batches) {\n    const batch = item.json || {};\n    const batchId = String(batch.batchId || '');\n    const flushedAtMs = Number(batch.flushedAtMs || Date.now());\n    const itemIds = Array.isArray(batch.itemIds) ? batch.itemIds : [];\n    for (const rawId of itemIds) {\n      const itemId = String(rawId || '').trim();\n      if (!itemId || !batchId) continue;\n      out.push({\n        json: {\n          itemId,\n          batchId,\n          flushedAtMs,\n        },\n      });\n    }\n  }\n\n  return out;\n}\n\n// @ts-ignore Top-level return in n8n execution scope\nreturn main();"
+      },
+      "id": "05c3f712-4bed-46ba-9d1c-837ea8cb8215",
+      "name": "Expand Rows to Claim",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        960,
+        544
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "dataTableId": {
+          "__rl": true,
+          "cachedResultName": "HomeTheater - Pending Media Announcements",
+          "mode": "id",
+          "value": "Gg06AEyEgMq5zT5B"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "item_id",
+              "keyValue": "={{ $json.itemId }}"
+            }
+          ]
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "schema": [
+            {
+              "canBeUsedToMatch": false,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "status",
+              "id": "status",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "canBeUsedToMatch": false,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "batch_id",
+              "id": "batch_id",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "canBeUsedToMatch": false,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "flushed_at_ms",
+              "id": "flushed_at_ms",
+              "required": false,
+              "type": "number"
+            }
+          ],
+          "value": {
+            "batch_id": "={{ $json.batchId }}",
+            "flushed_at_ms": "={{ $json.flushedAtMs }}",
+            "status": "flushing"
+          }
+        },
+        "options": {}
+      },
+      "id": "b48105af-5938-4b59-83fd-b1b11e1cbe3b",
+      "name": "Mark Rows Flushing",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        1200,
+        544
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "function main() {\n  return $('Select Ready Batches').all();\n}\n\n// @ts-ignore Top-level return in n8n execution scope\nreturn main();"
+      },
+      "id": "df2574e3-ecaa-4f63-b6d7-1eda1d4e13db",
+      "name": "Restore Ready Batches",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1440,
+        544
+      ]
+    },
+    {
+      "parameters": {
+        "url": "={{ $(\"Flush Configuration\").first().json.jellyfinUrl.replace(/\\/+$/, \"\") }}/Items?ids={{ $json.seriesId || $json.firstItemId }}&fields=Overview,Genres",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true,
+              "responseFormat": "json"
+            }
+          },
+          "timeout": 15000
+        }
+      },
+      "id": "194c6d9b-7a48-4d7c-b731-ab6b4ac67509",
+      "name": "Fetch Series Metadata",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        1680,
+        544
+      ],
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 1500,
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "slUlO8HrzUC6lWYV",
+          "name": "[Personal] Thirio Jellyfin Header Auth"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "/**\n * @param {any} text\n * @param {number} maxLen\n * @returns {string}\n */\nfunction truncate(text, maxLen) {\n  const s = String(text || '').replace(/\\s+/g, ' ').trim();\n  if (!s) return '';\n  return s.length > maxLen ? s.slice(0, maxLen - 3).trimEnd() + '...' : s;\n}\n\n/**\n * @param {any} raw\n * @returns {number}\n */\nfunction toIndexNum(raw) {\n  if (raw === undefined || raw === null || raw === '') return -1;\n  const num = Number(raw);\n  if (!Number.isFinite(num) || num < 0) return -1;\n  return Math.floor(num);\n}\n\n/**\n * @param {number} n\n * @returns {string}\n */\nfunction padEp(n) {\n  return String(Math.floor(n)).padStart(2, '0');\n}\n\n/**\n * @param {number} s\n * @returns {number}\n */\nfunction seasonSortKey(s) {\n  if (s < 0) return 2000000;\n  if (s === 0) return 1000000;\n  return Math.floor(s);\n}\n\n/**\n * @param {number} s\n * @returns {string}\n */\nfunction seasonLabel(s) {\n  return s === 0 ? 'Specials' : 'Season ' + s;\n}\n\n/**\n * @param {number[]} nums\n * @returns {Array<{ start: number, end: number }>}\n */\nfunction collapseRanges(nums) {\n  const unique = Array.from(new Set(nums.filter((n) => Number.isFinite(n) && n >= 0))).sort(\n    (a, b) => a - b\n  );\n  /** @type {Array<{ start: number, end: number }>} */\n  const ranges = [];\n  for (const n of unique) {\n    const last = ranges[ranges.length - 1];\n    if (last && n === last.end + 1) {\n      last.end = n;\n    } else {\n      ranges.push({ start: n, end: n });\n    }\n  }\n  return ranges;\n}\n\n/**\n * @param {Array<{ start: number, end: number }>} ranges\n * @returns {string}\n */\nfunction formatRangeText(ranges) {\n  return ranges\n    .map((r) => (r.start === r.end ? 'E' + padEp(r.start) : 'E' + padEp(r.start) + ' - E' + padEp(r.end)))\n    .join(', ');\n}\n\n/**\n * @param {string} category\n * @returns {string}\n */\nfunction pluralNounFor(category) {\n  if (category === 'anime') return 'anime episodes';\n  if (category === 'podcasts') return 'podcast episodes';\n  return 'episodes';\n}\n\n/**\n * @param {string} category\n * @returns {number}\n */\nfunction colorFor(category) {\n  if (category === 'anime') return 15485081;\n  if (category === 'podcasts') return 9133302;\n  return 3900150;\n}\n\n/**\n * @param {string} raw\n * @returns {Record<string, any>}\n */\nfunction safeParseJson(raw) {\n  if (!raw || typeof raw !== 'string') return {};\n  try {\n    const parsed = JSON.parse(raw);\n    return parsed && typeof parsed === 'object' ? parsed : {};\n  } catch {\n    return {};\n  }\n}\n\nfunction main() {\n  const cfg = $('Flush Configuration').first()?.json ?? {};\n  const jellyfinUrl = String(cfg.jellyfinUrl || '').trim().replace(/\\/+$/, '');\n  const batches = $('Restore Ready Batches').all();\n  const seriesResps = $input.all();\n\n  /** @type {Array<{ json: Record<string, any> }>} */\n  const out = [];\n\n  for (let i = 0; i < batches.length; i++) {\n    const batch = batches[i]?.json ?? {};\n    const batchId = String(batch.batchId || '');\n    const channelId = String(batch.channelId || '');\n    const roleId = String(batch.roleId || '');\n    const category = String(batch.category || 'tv_shows');\n    const serverName = String(batch.serverName || 'Thirio');\n    const libraryName = String(batch.libraryName || '');\n    const seriesId = String(batch.seriesId || '');\n    const seriesName = String(batch.seriesName || '').trim();\n    const firstItemId = String(batch.firstItemId || '');\n    /** @type {Array<Record<string, any>>} */\n    const rows = Array.isArray(batch.rows) ? batch.rows : [];\n    if (!batchId || !channelId || !roleId || rows.length === 0) continue;\n\n    /** @type {Array<Record<string, any>>} */\n    const metas = rows.map((r) => safeParseJson(String(r.item_json || '')));\n\n    if (rows.length === 1 && metas[0]?.discordPayload) {\n      out.push({\n        json: {\n          batchId,\n          channelId,\n          category,\n          episodeCount: 1,\n          discordPayload: metas[0].discordPayload,\n        },\n      });\n      continue;\n    }\n\n    const sResp = seriesResps[i]?.json ?? {};\n    const sStatus = Number(sResp.statusCode || 0);\n    const sBody = sResp.body !== undefined ? sResp.body : sResp;\n    /** @type {Array<Record<string, any>>} */\n    const sItems = Array.isArray(sBody?.Items)\n      ? sBody.Items\n      : Array.isArray(sBody)\n        ? sBody\n        : [];\n    /** @type {Record<string, any> | null} */\n    const seriesItem = sStatus === 200 && sItems.length > 0 ? sItems[0] : null;\n\n    const count = rows.length;\n    const pluralNoun = pluralNounFor(category);\n    const color = colorFor(category);\n    const firstMeta = metas[0] || {};\n    const seriesYear = String(seriesItem?.ProductionYear || firstMeta.year || '').trim();\n\n    /** @type {Map<number, { seasonId: string, epNums: number[], rowCount: number }>} */\n    const seasonBuckets = new Map();\n    /** @type {Array<Record<string, any>>} */\n    const unnumberedRows = [];\n\n    for (const r of rows) {\n      const sNum = toIndexNum(r.season_number);\n      const eNum = toIndexNum(r.episode_number);\n      if (sNum < 0) {\n        unnumberedRows.push(r);\n        continue;\n      }\n      let bucket = seasonBuckets.get(sNum);\n      if (!bucket) {\n        bucket = {\n          seasonId: String(r.season_id || '').trim(),\n          epNums: [],\n          rowCount: 0,\n        };\n        seasonBuckets.set(sNum, bucket);\n      }\n      if (!bucket.seasonId && r.season_id) {\n        bucket.seasonId = String(r.season_id).trim();\n      }\n      if (eNum >= 0) bucket.epNums.push(eNum);\n      bucket.rowCount += 1;\n    }\n\n    const distinctSeasons = Array.from(seasonBuckets.keys()).sort(\n      (a, b) => seasonSortKey(a) - seasonSortKey(b)\n    );\n\n    let content = '<@&' + roleId + '> **' + count + ' new ' + pluralNoun + '** added to **' + serverName + '**!';\n    let title = (seriesName || 'New Episodes') + (seriesYear ? ' (' + seriesYear + ')' : '');\n    let urlId = seriesId || firstItemId;\n    let episodesFieldValue = '';\n\n    if (distinctSeasons.length === 1 && unnumberedRows.length === 0) {\n      const sNum = distinctSeasons[0];\n      const bucket = seasonBuckets.get(sNum);\n      const sLabel = seasonLabel(sNum);\n      title = seriesName ? seriesName + ' - ' + sLabel : sLabel;\n      urlId = bucket?.seasonId || seriesId || firstItemId;\n\n      const ranges = collapseRanges(bucket ? bucket.epNums : []);\n      if (ranges.length === 0) {\n        episodesFieldValue = sLabel + ': ' + count + ' episodes';\n      } else if (sNum > 0 && ranges.length === 1) {\n        const r = ranges[0];\n        const sPad = padEp(sNum);\n        const span =\n          r.start === r.end\n            ? 'S' + sPad + 'E' + padEp(r.start)\n            : 'S' + sPad + 'E' + padEp(r.start) + ' - S' + sPad + 'E' + padEp(r.end);\n        episodesFieldValue = span + ' (' + count + ' episodes)';\n      } else if (sNum > 0) {\n        episodesFieldValue = 'S' + padEp(sNum) + ': ' + formatRangeText(ranges) + ' (' + count + ' episodes)';\n      } else {\n        episodesFieldValue = 'Specials: ' + formatRangeText(ranges) + ' (' + count + ' episodes)';\n      }\n    } else if (distinctSeasons.length > 0) {\n      if (distinctSeasons.length > 1) {\n        content =\n          '<@&' +\n          roleId +\n          '> **' +\n          count +\n          ' new ' +\n          pluralNoun +\n          '** across **' +\n          distinctSeasons.length +\n          ' seasons** added to **' +\n          serverName +\n          '**!';\n      }\n\n      /** @type {string[]} */\n      const lines = [];\n      const maxLines = 10;\n      const shownSeasons = distinctSeasons.slice(0, maxLines);\n      for (const sNum of shownSeasons) {\n        const bucket = seasonBuckets.get(sNum);\n        if (!bucket) continue;\n        const ranges = collapseRanges(bucket.epNums);\n        const rangeText = ranges.length > 0 ? formatRangeText(ranges) : bucket.rowCount + ' ep';\n        lines.push(seasonLabel(sNum) + ': ' + rangeText + ' (' + bucket.rowCount + ')');\n      }\n\n      if (distinctSeasons.length > maxLines) {\n        const remainingSeasons = distinctSeasons.slice(maxLines);\n        let remainingEps = 0;\n        for (const sNum of remainingSeasons) {\n          remainingEps += seasonBuckets.get(sNum)?.rowCount || 0;\n        }\n        lines.push(\n          '... and ' +\n            remainingSeasons.length +\n            ' more season' +\n            (remainingSeasons.length === 1 ? '' : 's') +\n            ' (' +\n            remainingEps +\n            ' episodes)'\n        );\n      }\n\n      if (unnumberedRows.length > 0) {\n        lines.push(\n          'Other: ' +\n            unnumberedRows.length +\n            ' episode' +\n            (unnumberedRows.length === 1 ? '' : 's')\n        );\n      }\n\n      episodesFieldValue = truncate(lines.join('\\n'), 1020);\n      // Preserve newlines instead of collapsing whitespace with truncate()\n      const joined = lines.join('\\n');\n      episodesFieldValue = joined.length > 1020 ? joined.slice(0, 1017).trimEnd() + '...' : joined;\n    } else {\n      const maxTitles = 5;\n      const bullets = rows\n        .slice(0, maxTitles)\n        .map((r) => '- ' + truncate(r.item_name || 'Untitled', 140));\n      if (rows.length > maxTitles) {\n        bullets.push('... and ' + (rows.length - maxTitles) + ' more');\n      }\n      const joined = bullets.join('\\n');\n      episodesFieldValue = joined.length > 1020 ? joined.slice(0, 1017).trimEnd() + '...' : joined;\n    }\n\n    /** @type {Set<string>} */\n    const qualitySet = new Set();\n    for (const m of metas) {\n      const q = String(m?.quality || '').trim();\n      if (q) qualitySet.add(q);\n    }\n    const commonQuality = qualitySet.size === 1 ? Array.from(qualitySet)[0] : '';\n\n    /** @type {string[]} */\n    let genreList = [];\n    if (Array.isArray(seriesItem?.Genres) && seriesItem.Genres.length > 0) {\n      genreList = seriesItem.Genres.map((/** @type {any} */ g) => String(g || '').trim()).filter(Boolean);\n    } else if (Array.isArray(firstMeta.genres) && firstMeta.genres.length > 0) {\n      genreList = firstMeta.genres.map((/** @type {any} */ g) => String(g || '').trim()).filter(Boolean);\n    }\n    const genresText = genreList.slice(0, 4).join(', ');\n\n    /** @type {Array<{ name: string, value: string, inline: boolean }>} */\n    const fields = [{ name: 'Episodes', value: episodesFieldValue, inline: false }];\n    if (commonQuality) fields.push({ name: 'Quality', value: truncate(commonQuality, 120), inline: true });\n    if (genresText) fields.push({ name: 'Genres', value: genresText, inline: true });\n    if (libraryName) fields.push({ name: 'Library', value: libraryName, inline: true });\n\n    let latestTsMs = 0;\n    for (const m of metas) {\n      if (!m?.timestamp) continue;\n      const d = new Date(String(m.timestamp));\n      if (!isNaN(d.getTime()) && d.getTime() > latestTsMs) {\n        latestTsMs = d.getTime();\n      }\n    }\n    const timestamp = latestTsMs > 0 ? new Date(latestTsMs).toISOString() : new Date().toISOString();\n\n    const overview = truncate(seriesItem?.Overview || '', 350);\n\n    /** @type {Record<string, any>} */\n    const embed = {\n      title: truncate(title, 250),\n      color,\n      fields,\n      footer: {\n        text: serverName + (libraryName ? ' | ' + libraryName : ''),\n      },\n      timestamp,\n    };\n    if (jellyfinUrl && urlId) {\n      embed.url = jellyfinUrl + '/web/#/details?id=' + encodeURIComponent(urlId);\n    }\n    if (overview) {\n      embed.description = overview;\n    }\n\n    const thumbId = seriesId || String(firstMeta.seriesThumbId || '').trim();\n    const hasSeriesPrimary = Boolean(\n      seriesItem?.ImageTags?.Primary || firstMeta.hasSeriesPrimary\n    );\n    const hasSeriesBackdrop =\n      Array.isArray(seriesItem?.BackdropImageTags) &&\n      seriesItem.BackdropImageTags.length > 0;\n\n    if (jellyfinUrl && thumbId && hasSeriesPrimary) {\n      embed.thumbnail = {\n        url: jellyfinUrl + '/Items/' + encodeURIComponent(thumbId) + '/Images/Primary?maxWidth=300',\n      };\n    }\n    if (jellyfinUrl && seriesId && hasSeriesBackdrop) {\n      embed.image = {\n        url: jellyfinUrl + '/Items/' + encodeURIComponent(seriesId) + '/Images/Backdrop/0?maxWidth=800',\n      };\n    }\n\n    const discordPayload = {\n      content,\n      embeds: [embed],\n      allowed_mentions: {\n        roles: [roleId],\n      },\n    };\n\n    out.push({\n      json: {\n        batchId,\n        channelId,\n        category,\n        episodeCount: count,\n        discordPayload,\n      },\n    });\n  }\n\n  return out;\n}\n\n// @ts-ignore Top-level return in n8n execution scope\nreturn main();"
+      },
+      "id": "7281aee5-0db6-4861-8b29-74bdfdf8b5ab",
+      "name": "Build Batch Announcements",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1920,
+        544
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://discord.com/api/v10/channels/{{ $json.channelId }}/messages",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "discordBotApi",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.discordPayload) }}",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true,
+              "responseFormat": "json"
+            }
+          },
+          "timeout": 15000
+        }
+      },
+      "id": "598c08bb-9399-42b9-9026-d80888fe9c81",
+      "name": "Send Batch Discord Announcement",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        2160,
+        544
+      ],
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 2000,
+      "credentials": {
+        "discordBotApi": {
+          "id": "iM3mTaBTE7ulCF38",
+          "name": "[Personal] HomeTheater"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "function main() {\n  const batches = $('Build Batch Announcements').all();\n  const dcResps = $input.all();\n  /** @type {Array<{ json: { batchId: string, statusCode: number } }>} */\n  const sent = [];\n\n  for (let i = 0; i < batches.length; i++) {\n    const batchId = String(batches[i]?.json?.batchId || '').trim();\n    const statusCode = Number(dcResps[i]?.json?.statusCode || 0);\n    if (batchId && statusCode >= 200 && statusCode < 300) {\n      sent.push({\n        json: {\n          batchId,\n          statusCode,\n        },\n      });\n    }\n  }\n\n  return sent;\n}\n\n// @ts-ignore Top-level return in n8n execution scope\nreturn main();"
+      },
+      "id": "8c57fff5-c7f7-4413-860b-a5a57c0f6040",
+      "name": "Filter Sent Batches",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2400,
+        544
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "deleteRows",
+        "dataTableId": {
+          "__rl": true,
+          "cachedResultName": "HomeTheater - Pending Media Announcements",
+          "mode": "id",
+          "value": "Gg06AEyEgMq5zT5B"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "batch_id",
+              "keyValue": "={{ $json.batchId }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "9bb5dbc8-e69c-4f47-af08-72f1a145ea70",
+      "name": "Delete Flushed Batch Rows",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        2640,
+        544
       ]
     }
   ],
@@ -479,17 +1056,6 @@
         [
           {
             "node": "Should Announce?",
-            "type": "main",
-            "index": 0
-          }
-        ]
-      ]
-    },
-    "Should Announce?": {
-      "main": [
-        [
-          {
-            "node": "Send Discord Announcement",
             "type": "main",
             "index": 0
           }
@@ -579,11 +1145,161 @@
           }
         ]
       ]
+    },
+    "Should Announce?": {
+      "main": [
+        [
+          {
+            "node": "Should Batch Item?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Should Batch Item?": {
+      "main": [
+        [
+          {
+            "node": "Queue Episode Announcement",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Send Discord Announcement",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Every 1 Minute": {
+      "main": [
+        [
+          {
+            "node": "Flush Configuration",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Flush Configuration": {
+      "main": [
+        [
+          {
+            "node": "Fetch Pending Announcements",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch Pending Announcements": {
+      "main": [
+        [
+          {
+            "node": "Select Ready Batches",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Select Ready Batches": {
+      "main": [
+        [
+          {
+            "node": "Expand Rows to Claim",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Expand Rows to Claim": {
+      "main": [
+        [
+          {
+            "node": "Mark Rows Flushing",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Mark Rows Flushing": {
+      "main": [
+        [
+          {
+            "node": "Restore Ready Batches",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Restore Ready Batches": {
+      "main": [
+        [
+          {
+            "node": "Fetch Series Metadata",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch Series Metadata": {
+      "main": [
+        [
+          {
+            "node": "Build Batch Announcements",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Batch Announcements": {
+      "main": [
+        [
+          {
+            "node": "Send Batch Discord Announcement",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Batch Discord Announcement": {
+      "main": [
+        [
+          {
+            "node": "Filter Sent Batches",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Filter Sent Batches": {
+      "main": [
+        [
+          {
+            "node": "Delete Flushed Batch Rows",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
     }
   },
   "nodeGroups": [
     {
-      "id": "b4853188-747a-486a-bf23-8686506fe489",
+      "id": "d969eaa6-e25f-48d5-84e1-1ecb08f771c3",
       "name": "Parse & Verify Webhook",
       "nodeIds": [
         "2babd23f-359f-4b18-916c-9abbc71fca94",
@@ -593,7 +1309,7 @@
       "description": "Loads channel/role and polling config, parses text/plain JSON payload, validates ItemAdded/ServerId/ItemType, and gates Jellyfin lookup."
     },
     {
-      "id": "f0100d6e-6cc4-4afc-b9c8-9a607e2eb1e1",
+      "id": "2a3541ba-b740-4f31-a709-7f35760b1af0",
       "name": "Wait for Metadata",
       "nodeIds": [
         "554e33f2-fe71-4ec3-a090-3ebf49a187cd",
@@ -605,15 +1321,35 @@
       "description": "Bounded poll loop waiting for Jellyfin metadata/artwork before locking the final response."
     },
     {
-      "id": "8d4a4c17-b718-4311-9014-041663ea4b33",
-      "name": "Classify & Announce",
+      "id": "cbf1d810-daba-410a-908c-cc62ac238407",
+      "name": "Classify & Route",
       "nodeIds": [
         "ce4fb43f-95a2-438c-aec8-f2641c910cd4",
         "c3a61365-ef48-4c9e-b81b-6b14fd28bd36",
         "f8c1c447-2da9-413f-8169-5b0ae4960d1e",
+        "ada93205-a747-4823-afca-1c3c7af04621",
+        "13447605-b436-4635-b6a2-4648ffd53b8f",
         "a0143a55-b3e1-4ffd-8e59-b03d69f95792"
       ],
-      "description": "Queries Jellyfin ancestors, classifies into 6 categories, builds rich embed linking to Jellyfin Web, and posts to Discord."
+      "description": "Queries Jellyfin ancestors, classifies into 6 categories, queues episodes/podcasts into Data Table, and sends movies/books/music immediately."
+    },
+    {
+      "id": "7039d14a-f06d-4f4d-8a3a-987c6cf3b42f",
+      "name": "Batch Flush (Schedule)",
+      "nodeIds": [
+        "e8ed4c60-5bc6-4a65-b14f-fdb7bd58cc6c",
+        "d6b9e3ce-317f-4cb1-aca5-737d9ff895f0",
+        "42550d70-e09e-4b98-8e81-47e1bfe6423a",
+        "05c3f712-4bed-46ba-9d1c-837ea8cb8215",
+        "b48105af-5938-4b59-83fd-b1b11e1cbe3b",
+        "df2574e3-ecaa-4f63-b6d7-1eda1d4e13db",
+        "194c6d9b-7a48-4d7c-b731-ab6b4ac67509",
+        "7281aee5-0db6-4861-8b29-74bdfdf8b5ab",
+        "598c08bb-9399-42b9-9026-d80888fe9c81",
+        "8c57fff5-c7f7-4413-860b-a5a57c0f6040",
+        "9bb5dbc8-e69c-4f47-af08-72f1a145ea70"
+      ],
+      "description": "Linear 1-minute scheduled flusher that claims, groups, posts, and deletes debounced episode/podcast batches by batch_id."
     }
   ],
   "settings": {
@@ -625,7 +1361,16 @@
     "errorWorkflow": "lsnj13ecrmOi5Mgx",
     "timezone": "Asia/Manila"
   },
-  "staticData": null,
+  "staticData": {
+    "node:Every 1 Minute": {
+      "recurrenceRules": [
+        null
+      ],
+      "recurrenceRuleSignatures": [
+        null
+      ]
+    }
+  },
   "pinData": {},
   "meta": {
     "templateCredsSetupCompleted": true,
@@ -640,10 +1385,10 @@
       "updatedAt": "2026-07-05T09:17:37.110Z"
     },
     {
-      "id": "NLOXJYm2cXpkM8kQ",
-      "name": "status > wip",
-      "createdAt": "2026-07-05T09:18:05.655Z",
-      "updatedAt": "2026-07-05T09:18:05.655Z"
+      "id": "tXvu2gdrCEV8wMb1",
+      "name": "status > working",
+      "createdAt": "2026-07-05T13:16:59.714Z",
+      "updatedAt": "2026-07-05T13:16:59.714Z"
     }
   ],
   "shared": [
@@ -667,7 +1412,7 @@
     }
   ],
   "activeVersion": {
-    "versionId": "79870eae-add5-4b42-bfe1-b5eeffe6fc72",
+    "versionId": "0883d0de-a67a-4320-bc24-218f2e4d4dc9",
     "workflowId": "z5TK88tG5M2vhqSB",
     "nodes": [
       {
@@ -695,7 +1440,7 @@
         "type": "n8n-nodes-base.code",
         "typeVersion": 2,
         "position": [
-          432,
+          416,
           0
         ]
       },
@@ -850,7 +1595,7 @@
         "type": "n8n-nodes-base.if",
         "typeVersion": 2.4,
         "position": [
-          672,
+          640,
           0
         ]
       },
@@ -914,7 +1659,7 @@
         "waitBetweenTries": 1500,
         "position": [
           928,
-          -16
+          -32
         ],
         "credentials": {
           "httpHeaderAuth": {
@@ -926,7 +1671,7 @@
       },
       {
         "parameters": {
-          "jsCode": "/**\n * @param {string} skipReason\n * @param {number} [pollAttempts]\n * @param {string} [metadataStatus]\n */\nfunction skipAnnounce(skipReason, pollAttempts = 0, metadataStatus = '') {\n  return [\n    {\n      json: {\n        shouldAnnounce: false,\n        skipReason,\n        category: '',\n        channelId: '',\n        roleId: '',\n        content: '',\n        embed: null,\n        discordPayload: null,\n        pollAttempts,\n        metadataStatus,\n      },\n    },\n  ];\n}\n\n/**\n * @param {any} text\n * @param {number} maxLen\n * @returns {string}\n */\nfunction truncate(text, maxLen) {\n  const s = String(text || '').replace(/\\s+/g, ' ').trim();\n  if (!s) return '';\n  return s.length > maxLen ? s.slice(0, maxLen - 3).trimEnd() + '...' : s;\n}\n\n/**\n * @param {Record<string, any>} payload\n * @param {Record<string, any> | null} detailItem\n * @returns {string}\n */\nfunction formatRuntime(payload, detailItem) {\n  const detailTicks = Number(detailItem?.RunTimeTicks || 0);\n  if (Number.isFinite(detailTicks) && detailTicks > 0) {\n    const totalMins = Math.round(detailTicks / 600000000);\n    const hours = Math.floor(totalMins / 60);\n    const mins = totalMins % 60;\n    if (hours > 0 && mins > 0) return hours + 'h ' + mins + 'm';\n    if (hours > 0) return hours + 'h';\n    if (mins > 0) return mins + 'm';\n  }\n  const raw = String(payload.RunTime || '').trim();\n  const match = raw.match(/^(\\d+):(\\d+)(?::(\\d+))?$/);\n  if (match) {\n    const hours = Number(match[1]);\n    const mins = Number(match[2]);\n    if (hours > 0 && mins > 0) return hours + 'h ' + mins + 'm';\n    if (hours > 0) return hours + 'h';\n    if (mins > 0) return mins + 'm';\n  }\n  const payloadTicks = Number(payload.RunTimeTicks || 0);\n  if (Number.isFinite(payloadTicks) && payloadTicks > 0) {\n    const totalMins = Math.round(payloadTicks / 600000000);\n    const hours = Math.floor(totalMins / 60);\n    const mins = totalMins % 60;\n    if (hours > 0 && mins > 0) return hours + 'h ' + mins + 'm';\n    if (hours > 0) return hours + 'h';\n    if (mins > 0) return mins + 'm';\n  }\n  return '';\n}\n\n/**\n * @param {any} n\n * @returns {string}\n */\nfunction pad2(n) {\n  const num = Number(n);\n  if (!Number.isFinite(num) || num < 0) return '';\n  return String(Math.floor(num)).padStart(2, '0');\n}\n\nfunction main() {\n  const cfg = $('Configuration').first()?.json ?? {};\n  const parsed = $('Convert to JSON').first()?.json ?? {};\n  const ancResp = $input.first()?.json ?? {};\n  const finalDetails = $('Lock Final Details').first()?.json ?? {};\n\n  const pollAttempts = Number(finalDetails.attempt || 1);\n  const metadataStatus = String(finalDetails.waitReason || '');\n\n  const jellyfinUrl = String(cfg.jellyfinUrl || '').trim().replace(/\\/+$/, '');\n  const itemId = String(parsed.itemId || '').trim();\n  const itemType = String(parsed.itemType || '').trim();\n  /** @type {Record<string, any>} */\n  const payload = parsed.payload && typeof parsed.payload === 'object' ? parsed.payload : {};\n\n  const ancStatus = Number(ancResp.statusCode || 0);\n  const ancBody = ancResp.body !== undefined ? ancResp.body : ancResp;\n  /** @type {Array<Record<string, any>>} */\n  const ancestors =\n    ancStatus === 200 && Array.isArray(ancBody) ? ancBody : [];\n\n  /** @type {Record<string, any> | null} */\n  const detailItem =\n    finalDetails.detailItem && typeof finalDetails.detailItem === 'object'\n      ? finalDetails.detailItem\n      : null;\n\n  if (finalDetails.itemMissing || (ancestors.length === 0 && !detailItem)) {\n    return skipAnnounce('Item not verified on Jellyfin.', pollAttempts, metadataStatus);\n  }\n\n  const collectionFolder =\n    ancestors.find((a) => a && a.Type === 'CollectionFolder') ||\n    ancestors.find((a) => a && a.Type === 'Folder' && a.Name && a.Name !== 'Media Folders') ||\n    null;\n  const seriesAncestor = ancestors.find((a) => a && a.Type === 'Series') || null;\n  const albumAncestor = ancestors.find((a) => a && a.Type === 'MusicAlbum') || null;\n\n  const libraryName = String(collectionFolder?.Name || '').trim();\n  const collectionType = String(collectionFolder?.CollectionType || '').trim().toLowerCase();\n  const itemPath = String(detailItem?.Path || '').trim();\n  const matchTarget = (libraryName + ' ' + itemPath).toLowerCase();\n\n  let category = '';\n  let noun = '';\n  let channelId = '';\n  let roleId = '';\n  let color = 6514417;\n\n  if (/\\banime\\b/i.test(matchTarget)) {\n    if (itemType !== 'Movie' && itemType !== 'Episode') {\n      return skipAnnounce('Skipped non-video Anime itemType: ' + itemType, pollAttempts, metadataStatus);\n    }\n    category = 'anime';\n    noun = itemType === 'Movie' ? 'anime movie' : 'anime episode';\n    channelId = String(cfg.animeChannelId || '');\n    roleId = String(cfg.animeRoleId || '');\n    color = 15485081;\n  } else if (/\\bpodcasts?\\b/i.test(matchTarget)) {\n    if (itemType !== 'Episode' && itemType !== 'Audio' && itemType !== 'AudioBook') {\n      return skipAnnounce('Skipped Podcast itemType: ' + itemType, pollAttempts, metadataStatus);\n    }\n    category = 'podcasts';\n    noun = 'podcast episode';\n    channelId = String(cfg.podcastsChannelId || '');\n    roleId = String(cfg.podcastsRoleId || '');\n    color = 9133302;\n  } else if (\n    /\\b(books?|audiobooks?|comics?|manga)\\b/i.test(matchTarget) ||\n    collectionType === 'books' ||\n    itemType === 'Book' ||\n    itemType === 'AudioBook'\n  ) {\n    if (itemType !== 'Book' && itemType !== 'AudioBook') {\n      return skipAnnounce('Skipped Books itemType: ' + itemType, pollAttempts, metadataStatus);\n    }\n    category = 'books';\n    noun = itemType === 'AudioBook' ? 'audiobook' : 'book';\n    channelId = String(cfg.booksChannelId || '');\n    roleId = String(cfg.booksRoleId || '');\n    color = 16096779;\n  } else if (\n    /\\bmusic\\b/i.test(matchTarget) ||\n    collectionType === 'music' ||\n    itemType === 'MusicAlbum'\n  ) {\n    if (itemType !== 'MusicAlbum') {\n      return skipAnnounce('Skipped individual Music itemType: ' + itemType, pollAttempts, metadataStatus);\n    }\n    category = 'music';\n    noun = 'album';\n    channelId = String(cfg.musicChannelId || '');\n    roleId = String(cfg.musicRoleId || '');\n    color = 1096065;\n  } else if (itemType === 'Movie') {\n    category = 'movies';\n    noun = 'movie';\n    channelId = String(cfg.moviesChannelId || '');\n    roleId = String(cfg.moviesRoleId || '');\n    color = 6514417;\n  } else if (itemType === 'Episode') {\n    category = 'tv_shows';\n    noun = 'episode';\n    channelId = String(cfg.tvShowsChannelId || '');\n    roleId = String(cfg.tvShowsRoleId || '');\n    color = 3900150;\n  } else {\n    return skipAnnounce('Unmatched category for itemType: ' + itemType, pollAttempts, metadataStatus);\n  }\n\n  if (!channelId || !roleId) {\n    return skipAnnounce('Missing channelId or roleId for category: ' + category, pollAttempts, metadataStatus);\n  }\n\n  const serverName = String(payload.ServerName || 'Thirio').trim() || 'Thirio';\n  const itemName = String(detailItem?.Name || payload.Name || 'Untitled').trim();\n  const year = detailItem?.ProductionYear || payload.Year || '';\n  const yearSuffix = year ? ' (' + String(year) + ')' : '';\n  const seriesName = String(\n    detailItem?.SeriesName || seriesAncestor?.Name || payload.SeriesName || ''\n  ).trim();\n  const artist = String(\n    detailItem?.AlbumArtist ||\n      (Array.isArray(detailItem?.Artists) ? detailItem.Artists[0] : '') ||\n      payload.AlbumArtist ||\n      ''\n  ).trim();\n  const albumName = String(\n    detailItem?.Album || albumAncestor?.Name || payload.Album || ''\n  ).trim();\n\n  let title = itemName + yearSuffix;\n  if (category === 'podcasts') {\n    const showName = seriesName || albumName || artist;\n    title = showName ? showName + ' - ' + itemName : itemName;\n  } else if (itemType === 'Episode') {\n    const seasonPad = pad2(\n      detailItem?.ParentIndexNumber ?? payload.SeasonNumber\n    );\n    const epPad = pad2(detailItem?.IndexNumber ?? payload.EpisodeNumber);\n    const code = seasonPad && epPad ? 'S' + seasonPad + 'E' + epPad : '';\n    const parts = [seriesName, code, itemName].filter(Boolean);\n    title = parts.join(' - ') || itemName;\n  } else if (itemType === 'MusicAlbum' || itemType === 'Book' || itemType === 'AudioBook') {\n    title = (artist ? artist + ' - ' : '') + itemName + yearSuffix;\n  }\n\n  const content = '<@&' + roleId + '> New ' + noun + ' added to **' + serverName + '**!';\n  const overview = truncate(detailItem?.Overview || payload.Overview || '', 350);\n  const runtime = formatRuntime(payload, detailItem);\n  const videoTitle = String(payload.Video_0_Title || '').trim();\n  const audioTitle = String(payload.Audio_0_Title || '').trim();\n  const quality = [videoTitle, audioTitle].filter(Boolean).join(' | ');\n\n  /** @type {string[]} */\n  let genreList = [];\n  if (Array.isArray(detailItem?.Genres) && detailItem.Genres.length > 0) {\n    genreList = detailItem.Genres.map((/** @type {any} */ g) => String(g || '').trim()).filter(Boolean);\n  } else if (typeof payload.Genres === 'string' && payload.Genres.trim()) {\n    genreList = payload.Genres.split(',').map((g) => g.trim()).filter(Boolean);\n  }\n  const genresText = genreList.slice(0, 4).join(', ');\n\n  /** @type {Array<{ name: string, value: string, inline: boolean }>} */\n  const fields = [];\n  if (runtime) fields.push({ name: 'Runtime', value: runtime, inline: true });\n  if (quality) fields.push({ name: 'Quality', value: truncate(quality, 120), inline: true });\n  if (genresText) fields.push({ name: 'Genres', value: genresText, inline: true });\n  if (libraryName) fields.push({ name: 'Library', value: libraryName, inline: true });\n\n  const rawTs = payload.UtcTimestamp ? new Date(String(payload.UtcTimestamp)) : new Date();\n  const timestamp = isNaN(rawTs.getTime()) ? new Date().toISOString() : rawTs.toISOString();\n\n  /** @type {Record<string, any>} */\n  const embed = {\n    title: truncate(title, 250),\n    color,\n    footer: {\n      text: serverName + (libraryName ? ' | ' + libraryName : ''),\n    },\n    timestamp,\n  };\n  if (jellyfinUrl) {\n    embed.url = jellyfinUrl + '/web/#/details?id=' + encodeURIComponent(itemId);\n  }\n  if (overview) {\n    embed.description = overview;\n  }\n  if (fields.length > 0) {\n    embed.fields = fields;\n  }\n\n  const hasItemPrimary = Boolean(detailItem?.ImageTags?.Primary);\n  const seriesThumbId = String(\n    detailItem?.SeriesId || seriesAncestor?.Id || ''\n  ).trim();\n  const hasSeriesPrimary = Boolean(\n    detailItem?.SeriesPrimaryImageTag || seriesAncestor?.ImageTags?.Primary\n  );\n  const albumThumbId = String(\n    detailItem?.AlbumId || albumAncestor?.Id || ''\n  ).trim();\n  const hasAlbumPrimary = Boolean(detailItem?.AlbumPrimaryImageTag);\n\n  if (jellyfinUrl) {\n    if (itemType === 'Episode' && category !== 'podcasts') {\n      if (hasItemPrimary) {\n        embed.image = {\n          url: jellyfinUrl + '/Items/' + encodeURIComponent(itemId) + '/Images/Primary?maxWidth=800',\n        };\n      }\n      if (seriesThumbId && hasSeriesPrimary) {\n        embed.thumbnail = {\n          url: jellyfinUrl + '/Items/' + encodeURIComponent(seriesThumbId) + '/Images/Primary?maxWidth=300',\n        };\n      }\n    } else if (hasItemPrimary) {\n      embed.thumbnail = {\n        url: jellyfinUrl + '/Items/' + encodeURIComponent(itemId) + '/Images/Primary?maxWidth=300',\n      };\n    } else if (seriesThumbId && hasSeriesPrimary) {\n      embed.thumbnail = {\n        url: jellyfinUrl + '/Items/' + encodeURIComponent(seriesThumbId) + '/Images/Primary?maxWidth=300',\n      };\n    } else if (albumThumbId && hasAlbumPrimary) {\n      embed.thumbnail = {\n        url: jellyfinUrl + '/Items/' + encodeURIComponent(albumThumbId) + '/Images/Primary?maxWidth=300',\n      };\n    }\n  }\n\n  const discordPayload = {\n    content,\n    embeds: [embed],\n    allowed_mentions: {\n      roles: [roleId],\n    },\n  };\n\n  return [\n    {\n      json: {\n        shouldAnnounce: true,\n        skipReason: '',\n        category,\n        channelId,\n        roleId,\n        content,\n        embed,\n        discordPayload,\n        pollAttempts,\n        metadataStatus,\n      },\n    },\n  ];\n}\n\n// @ts-ignore Top-level return in n8n execution scope\nreturn main();"
+          "jsCode": "/**\n * @param {string} skipReason\n * @param {number} [pollAttempts]\n * @param {string} [metadataStatus]\n */\nfunction skipAnnounce(skipReason, pollAttempts = 0, metadataStatus = '') {\n  return [\n    {\n      json: {\n        shouldAnnounce: false,\n        shouldQueue: false,\n        queueRow: null,\n        skipReason,\n        category: '',\n        channelId: '',\n        roleId: '',\n        content: '',\n        embed: null,\n        discordPayload: null,\n        pollAttempts,\n        metadataStatus,\n      },\n    },\n  ];\n}\n\n/**\n * @param {any} text\n * @param {number} maxLen\n * @returns {string}\n */\nfunction truncate(text, maxLen) {\n  const s = String(text || '').replace(/\\s+/g, ' ').trim();\n  if (!s) return '';\n  return s.length > maxLen ? s.slice(0, maxLen - 3).trimEnd() + '...' : s;\n}\n\n/**\n * @param {Record<string, any>} payload\n * @param {Record<string, any> | null} detailItem\n * @returns {string}\n */\nfunction formatRuntime(payload, detailItem) {\n  const detailTicks = Number(detailItem?.RunTimeTicks || 0);\n  if (Number.isFinite(detailTicks) && detailTicks > 0) {\n    const totalMins = Math.round(detailTicks / 600000000);\n    const hours = Math.floor(totalMins / 60);\n    const mins = totalMins % 60;\n    if (hours > 0 && mins > 0) return hours + 'h ' + mins + 'm';\n    if (hours > 0) return hours + 'h';\n    if (mins > 0) return mins + 'm';\n  }\n  const raw = String(payload.RunTime || '').trim();\n  const match = raw.match(/^(\\d+):(\\d+)(?::(\\d+))?$/);\n  if (match) {\n    const hours = Number(match[1]);\n    const mins = Number(match[2]);\n    if (hours > 0 && mins > 0) return hours + 'h ' + mins + 'm';\n    if (hours > 0) return hours + 'h';\n    if (mins > 0) return mins + 'm';\n  }\n  const payloadTicks = Number(payload.RunTimeTicks || 0);\n  if (Number.isFinite(payloadTicks) && payloadTicks > 0) {\n    const totalMins = Math.round(payloadTicks / 600000000);\n    const hours = Math.floor(totalMins / 60);\n    const mins = totalMins % 60;\n    if (hours > 0 && mins > 0) return hours + 'h ' + mins + 'm';\n    if (hours > 0) return hours + 'h';\n    if (mins > 0) return mins + 'm';\n  }\n  return '';\n}\n\n/**\n * @param {any} raw\n * @returns {number}\n */\nfunction toIndexNum(raw) {\n  if (raw === undefined || raw === null || raw === '') return -1;\n  const num = Number(raw);\n  if (!Number.isFinite(num) || num < 0) return -1;\n  return Math.floor(num);\n}\n\n/**\n * @param {any} n\n * @returns {string}\n */\nfunction pad2(n) {\n  const num = toIndexNum(n);\n  if (num < 0) return '';\n  return String(num).padStart(2, '0');\n}\n\nfunction main() {\n  const cfg = $('Configuration').first()?.json ?? {};\n  const parsed = $('Convert to JSON').first()?.json ?? {};\n  const ancResp = $input.first()?.json ?? {};\n  const finalDetails = $('Lock Final Details').first()?.json ?? {};\n\n  const pollAttempts = Number(finalDetails.attempt || 1);\n  const metadataStatus = String(finalDetails.waitReason || '');\n\n  const jellyfinUrl = String(cfg.jellyfinUrl || '').trim().replace(/\\/+$/, '');\n  const itemId = String(parsed.itemId || '').trim();\n  const itemType = String(parsed.itemType || '').trim();\n  /** @type {Record<string, any>} */\n  const payload = parsed.payload && typeof parsed.payload === 'object' ? parsed.payload : {};\n\n  const ancStatus = Number(ancResp.statusCode || 0);\n  const ancBody = ancResp.body !== undefined ? ancResp.body : ancResp;\n  /** @type {Array<Record<string, any>>} */\n  const ancestors =\n    ancStatus === 200 && Array.isArray(ancBody) ? ancBody : [];\n\n  /** @type {Record<string, any> | null} */\n  const detailItem =\n    finalDetails.detailItem && typeof finalDetails.detailItem === 'object'\n      ? finalDetails.detailItem\n      : null;\n\n  if (finalDetails.itemMissing || (ancestors.length === 0 && !detailItem)) {\n    return skipAnnounce('Item not verified on Jellyfin.', pollAttempts, metadataStatus);\n  }\n\n  const collectionFolder =\n    ancestors.find((a) => a && a.Type === 'CollectionFolder') ||\n    ancestors.find((a) => a && a.Type === 'Folder' && a.Name && a.Name !== 'Media Folders') ||\n    null;\n  const seriesAncestor = ancestors.find((a) => a && a.Type === 'Series') || null;\n  const seasonAncestor = ancestors.find((a) => a && a.Type === 'Season') || null;\n  const albumAncestor = ancestors.find((a) => a && a.Type === 'MusicAlbum') || null;\n\n  const libraryName = String(collectionFolder?.Name || '').trim();\n  const collectionType = String(collectionFolder?.CollectionType || '').trim().toLowerCase();\n  const itemPath = String(detailItem?.Path || '').trim();\n  const matchTarget = (libraryName + ' ' + itemPath).toLowerCase();\n\n  let category = '';\n  let noun = '';\n  let channelId = '';\n  let roleId = '';\n  let color = 6514417;\n\n  if (/\\banime\\b/i.test(matchTarget)) {\n    if (itemType !== 'Movie' && itemType !== 'Episode') {\n      return skipAnnounce('Skipped non-video Anime itemType: ' + itemType, pollAttempts, metadataStatus);\n    }\n    category = 'anime';\n    noun = itemType === 'Movie' ? 'anime movie' : 'anime episode';\n    channelId = String(cfg.animeChannelId || '');\n    roleId = String(cfg.animeRoleId || '');\n    color = 15485081;\n  } else if (/\\bpodcasts?\\b/i.test(matchTarget)) {\n    if (itemType !== 'Episode' && itemType !== 'Audio' && itemType !== 'AudioBook') {\n      return skipAnnounce('Skipped Podcast itemType: ' + itemType, pollAttempts, metadataStatus);\n    }\n    category = 'podcasts';\n    noun = 'podcast episode';\n    channelId = String(cfg.podcastsChannelId || '');\n    roleId = String(cfg.podcastsRoleId || '');\n    color = 9133302;\n  } else if (\n    /\\b(books?|audiobooks?|comics?|manga)\\b/i.test(matchTarget) ||\n    collectionType === 'books' ||\n    itemType === 'Book' ||\n    itemType === 'AudioBook'\n  ) {\n    if (itemType !== 'Book' && itemType !== 'AudioBook') {\n      return skipAnnounce('Skipped Books itemType: ' + itemType, pollAttempts, metadataStatus);\n    }\n    category = 'books';\n    noun = itemType === 'AudioBook' ? 'audiobook' : 'book';\n    channelId = String(cfg.booksChannelId || '');\n    roleId = String(cfg.booksRoleId || '');\n    color = 16096779;\n  } else if (\n    /\\bmusic\\b/i.test(matchTarget) ||\n    collectionType === 'music' ||\n    itemType === 'MusicAlbum'\n  ) {\n    if (itemType !== 'MusicAlbum') {\n      return skipAnnounce('Skipped individual Music itemType: ' + itemType, pollAttempts, metadataStatus);\n    }\n    category = 'music';\n    noun = 'album';\n    channelId = String(cfg.musicChannelId || '');\n    roleId = String(cfg.musicRoleId || '');\n    color = 1096065;\n  } else if (itemType === 'Movie') {\n    category = 'movies';\n    noun = 'movie';\n    channelId = String(cfg.moviesChannelId || '');\n    roleId = String(cfg.moviesRoleId || '');\n    color = 6514417;\n  } else if (itemType === 'Episode') {\n    category = 'tv_shows';\n    noun = 'episode';\n    channelId = String(cfg.tvShowsChannelId || '');\n    roleId = String(cfg.tvShowsRoleId || '');\n    color = 3900150;\n  } else {\n    return skipAnnounce('Unmatched category for itemType: ' + itemType, pollAttempts, metadataStatus);\n  }\n\n  if (!channelId || !roleId) {\n    return skipAnnounce('Missing channelId or roleId for category: ' + category, pollAttempts, metadataStatus);\n  }\n\n  const serverName = String(payload.ServerName || 'Thirio').trim() || 'Thirio';\n  const itemName = String(detailItem?.Name || payload.Name || 'Untitled').trim();\n  const year = detailItem?.ProductionYear || payload.Year || '';\n  const yearSuffix = year ? ' (' + String(year) + ')' : '';\n  const seriesName = String(\n    detailItem?.SeriesName || seriesAncestor?.Name || payload.SeriesName || ''\n  ).trim();\n  const artist = String(\n    detailItem?.AlbumArtist ||\n      (Array.isArray(detailItem?.Artists) ? detailItem.Artists[0] : '') ||\n      payload.AlbumArtist ||\n      ''\n  ).trim();\n  const albumName = String(\n    detailItem?.Album || albumAncestor?.Name || payload.Album || ''\n  ).trim();\n\n  const seasonNum = toIndexNum(detailItem?.ParentIndexNumber ?? payload.SeasonNumber);\n  const episodeNum = toIndexNum(detailItem?.IndexNumber ?? payload.EpisodeNumber);\n\n  let title = itemName + yearSuffix;\n  if (category === 'podcasts') {\n    const showName = seriesName || albumName || artist;\n    title = showName ? showName + ' - ' + itemName : itemName;\n  } else if (itemType === 'Episode') {\n    const seasonPad = pad2(seasonNum);\n    const epPad = pad2(episodeNum);\n    const code = seasonPad && epPad ? 'S' + seasonPad + 'E' + epPad : '';\n    const parts = [seriesName, code, itemName].filter(Boolean);\n    title = parts.join(' - ') || itemName;\n  } else if (itemType === 'MusicAlbum' || itemType === 'Book' || itemType === 'AudioBook') {\n    title = (artist ? artist + ' - ' : '') + itemName + yearSuffix;\n  }\n\n  const content = '<@&' + roleId + '> New ' + noun + ' added to **' + serverName + '**!';\n  const overview = truncate(detailItem?.Overview || payload.Overview || '', 350);\n  const runtime = formatRuntime(payload, detailItem);\n  const videoTitle = String(payload.Video_0_Title || '').trim();\n  const audioTitle = String(payload.Audio_0_Title || '').trim();\n  const quality = [videoTitle, audioTitle].filter(Boolean).join(' | ');\n\n  /** @type {string[]} */\n  let genreList = [];\n  if (Array.isArray(detailItem?.Genres) && detailItem.Genres.length > 0) {\n    genreList = detailItem.Genres.map((/** @type {any} */ g) => String(g || '').trim()).filter(Boolean);\n  } else if (typeof payload.Genres === 'string' && payload.Genres.trim()) {\n    genreList = payload.Genres.split(',').map((g) => g.trim()).filter(Boolean);\n  }\n  const genresText = genreList.slice(0, 4).join(', ');\n\n  /** @type {Array<{ name: string, value: string, inline: boolean }>} */\n  const fields = [];\n  if (runtime) fields.push({ name: 'Runtime', value: runtime, inline: true });\n  if (quality) fields.push({ name: 'Quality', value: truncate(quality, 120), inline: true });\n  if (genresText) fields.push({ name: 'Genres', value: genresText, inline: true });\n  if (libraryName) fields.push({ name: 'Library', value: libraryName, inline: true });\n\n  const rawTs = payload.UtcTimestamp ? new Date(String(payload.UtcTimestamp)) : new Date();\n  const timestamp = isNaN(rawTs.getTime()) ? new Date().toISOString() : rawTs.toISOString();\n\n  /** @type {Record<string, any>} */\n  const embed = {\n    title: truncate(title, 250),\n    color,\n    footer: {\n      text: serverName + (libraryName ? ' | ' + libraryName : ''),\n    },\n    timestamp,\n  };\n  if (jellyfinUrl) {\n    embed.url = jellyfinUrl + '/web/#/details?id=' + encodeURIComponent(itemId);\n  }\n  if (overview) {\n    embed.description = overview;\n  }\n  if (fields.length > 0) {\n    embed.fields = fields;\n  }\n\n  const hasItemPrimary = Boolean(detailItem?.ImageTags?.Primary);\n  const seriesThumbId = String(\n    detailItem?.SeriesId || seriesAncestor?.Id || ''\n  ).trim();\n  const hasSeriesPrimary = Boolean(\n    detailItem?.SeriesPrimaryImageTag || seriesAncestor?.ImageTags?.Primary\n  );\n  const albumThumbId = String(\n    detailItem?.AlbumId || albumAncestor?.Id || ''\n  ).trim();\n  const hasAlbumPrimary = Boolean(detailItem?.AlbumPrimaryImageTag);\n\n  if (jellyfinUrl) {\n    if (itemType === 'Episode' && category !== 'podcasts') {\n      if (hasItemPrimary) {\n        embed.image = {\n          url: jellyfinUrl + '/Items/' + encodeURIComponent(itemId) + '/Images/Primary?maxWidth=800',\n        };\n      }\n      if (seriesThumbId && hasSeriesPrimary) {\n        embed.thumbnail = {\n          url: jellyfinUrl + '/Items/' + encodeURIComponent(seriesThumbId) + '/Images/Primary?maxWidth=300',\n        };\n      }\n    } else if (hasItemPrimary) {\n      embed.thumbnail = {\n        url: jellyfinUrl + '/Items/' + encodeURIComponent(itemId) + '/Images/Primary?maxWidth=300',\n      };\n    } else if (seriesThumbId && hasSeriesPrimary) {\n      embed.thumbnail = {\n        url: jellyfinUrl + '/Items/' + encodeURIComponent(seriesThumbId) + '/Images/Primary?maxWidth=300',\n      };\n    } else if (albumThumbId && hasAlbumPrimary) {\n      embed.thumbnail = {\n        url: jellyfinUrl + '/Items/' + encodeURIComponent(albumThumbId) + '/Images/Primary?maxWidth=300',\n      };\n    }\n  }\n\n  const discordPayload = {\n    content,\n    embeds: [embed],\n    allowed_mentions: {\n      roles: [roleId],\n    },\n  };\n\n  const seasonId = String(detailItem?.SeasonId || seasonAncestor?.Id || '').trim();\n  const groupSeriesId =\n    category === 'podcasts'\n      ? String(\n          detailItem?.SeriesId ||\n            seriesAncestor?.Id ||\n            detailItem?.AlbumId ||\n            albumAncestor?.Id ||\n            ''\n        ).trim()\n      : String(detailItem?.SeriesId || seriesAncestor?.Id || '').trim();\n  const groupSeriesName =\n    seriesName || (category === 'podcasts' ? albumName || artist : '');\n  const shouldQueue = itemType === 'Episode' || category === 'podcasts';\n\n  let groupKey = category + ':item:' + itemId.toLowerCase();\n  if (groupSeriesId) {\n    groupKey = category + ':' + groupSeriesId.toLowerCase();\n  } else if (groupSeriesName) {\n    groupKey = category + ':name:' + groupSeriesName.toLowerCase();\n  }\n\n  const queueRow = shouldQueue\n    ? {\n        item_id: itemId,\n        group_key: groupKey,\n        category,\n        item_type: itemType,\n        channel_id: channelId,\n        role_id: roleId,\n        server_name: serverName,\n        library_name: libraryName,\n        series_id: groupSeriesId,\n        series_name: groupSeriesName,\n        season_id: seasonId,\n        season_number: seasonNum,\n        episode_number: episodeNum,\n        item_name: itemName,\n        queued_at_ms: Date.now(),\n        status: 'pending',\n        batch_id: '',\n        flushed_at_ms: 0,\n        item_json: JSON.stringify({\n          discordPayload,\n          quality,\n          genres: genreList,\n          year: year ? String(year) : '',\n          timestamp,\n          seriesThumbId,\n          hasSeriesPrimary,\n        }),\n      }\n    : null;\n\n  return [\n    {\n      json: {\n        shouldAnnounce: true,\n        shouldQueue,\n        queueRow,\n        skipReason: '',\n        category,\n        channelId,\n        roleId,\n        content,\n        embed,\n        discordPayload,\n        pollAttempts,\n        metadataStatus,\n      },\n    },\n  ];\n}\n\n// @ts-ignore Top-level return in n8n execution scope\nreturn main();"
         },
         "id": "c3a61365-ef48-4c9e-b81b-6b14fd28bd36",
         "name": "Classify & Build Announcement",
@@ -972,9 +1717,9 @@
       },
       {
         "parameters": {
-          "content": "## HomeTheater - Announce New Media to Discord\n\nReceives Jellyfin Webhook plugin `ItemAdded` events, polls Jellyfin (`GET /Items?ids=...&fields=Path,Overview,Genres,ProviderIds`) until metadata and artwork are ready (bounded by `metadataMaxAttempts` and `metadataWaitSeconds` in `Configuration`), classifies the item via `/Items/{id}/Ancestors`, and posts a role-mention embed linking to standard Jellyfin Web (`/web/#/details?id=...`).\n\n- Ensure `[Personal] HomeTheater` bot has **View Channel**, **Send Messages**, and **Embed Links** on `#anime`, `#movies`, `#tv-shows`, `#books`, `#music`, and `#podcasts`.\n- Skips `Series`, `Season`, `MusicArtist`, and individual music `Audio` tracks without waiting.\n- `Lock Final Details` snapshots the final poll iteration before `Fetch Item Ancestors` so downstream nodes never read stale loop iteration 0.\n- Point Jellyfin's Webhook plugin (Generic destination, `Item Added`) to the production `Webhook` URL.",
-          "height": 260,
-          "width": 1120,
+          "content": "## HomeTheater - Announce New Media to Discord\n\nTop lane (Webhook): receives Jellyfin `ItemAdded` events, polls Jellyfin (`GET /Items?ids=...&fields=Path,Overview,Genres,ProviderIds`) until metadata/artwork are ready, classifies via `/Items/{id}/Ancestors`, and routes items:\n- **Immediate:** `Movie`, `MusicAlbum`, `Book`, `AudioBook` post straight to Discord.\n- **Batched:** `Episode` (TV/Anime) and `Podcast` items upsert into `HomeTheater - Pending Media Announcements` (`Gg06AEyEgMq5zT5B`) keyed by `item_id`.\n\nBottom lane (Every 1 Minute): debounces pending episodes per series (`batchQuietWindowSeconds = 180`, `batchMaxWaitSeconds = 900`, `staleFlushRecoveryMinutes = 10`).\n- Claims ready rows with a unique `batch_id` and `status = \"flushing\"`.\n- A single episode keeps its rich episode embed; multiple episodes group into one season or whole-series announcement linking to standard Jellyfin Web (`/web/#/details?id=...`).\n- Deletes rows by `batch_id` only after Discord returns HTTP 2xx so failed sends auto-recover without wiping newly arrived episodes.",
+          "height": 310,
+          "width": 1200,
           "color": 4
         },
         "id": "7d0928c1-da1c-4713-97a4-97591b32bab2",
@@ -983,7 +1728,7 @@
         "typeVersion": 1,
         "position": [
           -48,
-          -416
+          -480
         ]
       },
       {
@@ -1014,8 +1759,8 @@
         "maxTries": 2,
         "waitBetweenTries": 2000,
         "position": [
-          2608,
-          0
+          2864,
+          96
         ],
         "credentials": {
           "discordBotApi": {
@@ -1035,7 +1780,7 @@
         "typeVersion": 2,
         "position": [
           1168,
-          -16
+          -32
         ]
       },
       {
@@ -1069,7 +1814,7 @@
         "typeVersion": 2.4,
         "position": [
           1408,
-          -16
+          -32
         ]
       },
       {
@@ -1082,7 +1827,7 @@
         "typeVersion": 1.3,
         "position": [
           1168,
-          224
+          208
         ],
         "webhookId": "7673d6a8-b393-4b2b-a914-5727bc6b1343"
       },
@@ -1094,7 +1839,584 @@
         "typeVersion": 1,
         "position": [
           1648,
+          -32
+        ]
+      },
+      {
+        "parameters": {
+          "conditions": {
+            "combinator": "and",
+            "conditions": [
+              {
+                "id": "should-batch-cond",
+                "leftValue": "={{ $json.shouldQueue }}",
+                "operator": {
+                  "operation": "true",
+                  "singleValue": true,
+                  "type": "boolean"
+                },
+                "rightValue": true
+              }
+            ],
+            "options": {
+              "caseSensitive": true,
+              "leftValue": "",
+              "typeValidation": "strict",
+              "version": 4
+            }
+          },
+          "options": {}
+        },
+        "id": "ada93205-a747-4823-afca-1c3c7af04621",
+        "name": "Should Batch Item?",
+        "type": "n8n-nodes-base.if",
+        "typeVersion": 2.4,
+        "position": [
+          2608,
           -16
+        ]
+      },
+      {
+        "parameters": {
+          "operation": "upsert",
+          "dataTableId": {
+            "__rl": true,
+            "cachedResultName": "HomeTheater - Pending Media Announcements",
+            "mode": "id",
+            "value": "Gg06AEyEgMq5zT5B"
+          },
+          "matchType": "allConditions",
+          "filters": {
+            "conditions": [
+              {
+                "keyName": "item_id",
+                "keyValue": "={{ $json.queueRow.item_id }}"
+              }
+            ]
+          },
+          "columns": {
+            "mappingMode": "defineBelow",
+            "schema": [
+              {
+                "canBeUsedToMatch": true,
+                "defaultMatch": false,
+                "display": true,
+                "displayName": "item_id",
+                "id": "item_id",
+                "required": false,
+                "type": "string"
+              },
+              {
+                "canBeUsedToMatch": false,
+                "defaultMatch": false,
+                "display": true,
+                "displayName": "group_key",
+                "id": "group_key",
+                "required": false,
+                "type": "string"
+              },
+              {
+                "canBeUsedToMatch": false,
+                "defaultMatch": false,
+                "display": true,
+                "displayName": "category",
+                "id": "category",
+                "required": false,
+                "type": "string"
+              },
+              {
+                "canBeUsedToMatch": false,
+                "defaultMatch": false,
+                "display": true,
+                "displayName": "item_type",
+                "id": "item_type",
+                "required": false,
+                "type": "string"
+              },
+              {
+                "canBeUsedToMatch": false,
+                "defaultMatch": false,
+                "display": true,
+                "displayName": "channel_id",
+                "id": "channel_id",
+                "required": false,
+                "type": "string"
+              },
+              {
+                "canBeUsedToMatch": false,
+                "defaultMatch": false,
+                "display": true,
+                "displayName": "role_id",
+                "id": "role_id",
+                "required": false,
+                "type": "string"
+              },
+              {
+                "canBeUsedToMatch": false,
+                "defaultMatch": false,
+                "display": true,
+                "displayName": "server_name",
+                "id": "server_name",
+                "required": false,
+                "type": "string"
+              },
+              {
+                "canBeUsedToMatch": false,
+                "defaultMatch": false,
+                "display": true,
+                "displayName": "library_name",
+                "id": "library_name",
+                "required": false,
+                "type": "string"
+              },
+              {
+                "canBeUsedToMatch": false,
+                "defaultMatch": false,
+                "display": true,
+                "displayName": "series_id",
+                "id": "series_id",
+                "required": false,
+                "type": "string"
+              },
+              {
+                "canBeUsedToMatch": false,
+                "defaultMatch": false,
+                "display": true,
+                "displayName": "series_name",
+                "id": "series_name",
+                "required": false,
+                "type": "string"
+              },
+              {
+                "canBeUsedToMatch": false,
+                "defaultMatch": false,
+                "display": true,
+                "displayName": "season_id",
+                "id": "season_id",
+                "required": false,
+                "type": "string"
+              },
+              {
+                "canBeUsedToMatch": false,
+                "defaultMatch": false,
+                "display": true,
+                "displayName": "season_number",
+                "id": "season_number",
+                "required": false,
+                "type": "number"
+              },
+              {
+                "canBeUsedToMatch": false,
+                "defaultMatch": false,
+                "display": true,
+                "displayName": "episode_number",
+                "id": "episode_number",
+                "required": false,
+                "type": "number"
+              },
+              {
+                "canBeUsedToMatch": false,
+                "defaultMatch": false,
+                "display": true,
+                "displayName": "item_name",
+                "id": "item_name",
+                "required": false,
+                "type": "string"
+              },
+              {
+                "canBeUsedToMatch": false,
+                "defaultMatch": false,
+                "display": true,
+                "displayName": "queued_at_ms",
+                "id": "queued_at_ms",
+                "required": false,
+                "type": "number"
+              },
+              {
+                "canBeUsedToMatch": false,
+                "defaultMatch": false,
+                "display": true,
+                "displayName": "status",
+                "id": "status",
+                "required": false,
+                "type": "string"
+              },
+              {
+                "canBeUsedToMatch": false,
+                "defaultMatch": false,
+                "display": true,
+                "displayName": "batch_id",
+                "id": "batch_id",
+                "required": false,
+                "type": "string"
+              },
+              {
+                "canBeUsedToMatch": false,
+                "defaultMatch": false,
+                "display": true,
+                "displayName": "flushed_at_ms",
+                "id": "flushed_at_ms",
+                "required": false,
+                "type": "number"
+              },
+              {
+                "canBeUsedToMatch": false,
+                "defaultMatch": false,
+                "display": true,
+                "displayName": "item_json",
+                "id": "item_json",
+                "required": false,
+                "type": "string"
+              }
+            ],
+            "value": {
+              "batch_id": "={{ $json.queueRow.batch_id }}",
+              "category": "={{ $json.queueRow.category }}",
+              "channel_id": "={{ $json.queueRow.channel_id }}",
+              "episode_number": "={{ $json.queueRow.episode_number }}",
+              "flushed_at_ms": "={{ $json.queueRow.flushed_at_ms }}",
+              "group_key": "={{ $json.queueRow.group_key }}",
+              "item_id": "={{ $json.queueRow.item_id }}",
+              "item_json": "={{ $json.queueRow.item_json }}",
+              "item_name": "={{ $json.queueRow.item_name }}",
+              "item_type": "={{ $json.queueRow.item_type }}",
+              "library_name": "={{ $json.queueRow.library_name }}",
+              "queued_at_ms": "={{ $json.queueRow.queued_at_ms }}",
+              "role_id": "={{ $json.queueRow.role_id }}",
+              "season_id": "={{ $json.queueRow.season_id }}",
+              "season_number": "={{ $json.queueRow.season_number }}",
+              "series_id": "={{ $json.queueRow.series_id }}",
+              "series_name": "={{ $json.queueRow.series_name }}",
+              "server_name": "={{ $json.queueRow.server_name }}",
+              "status": "={{ $json.queueRow.status }}"
+            }
+          },
+          "options": {}
+        },
+        "id": "13447605-b436-4635-b6a2-4648ffd53b8f",
+        "name": "Queue Episode Announcement",
+        "type": "n8n-nodes-base.dataTable",
+        "typeVersion": 1.1,
+        "position": [
+          2864,
+          -128
+        ]
+      },
+      {
+        "parameters": {
+          "rule": {
+            "interval": [
+              {
+                "field": "minutes",
+                "minutesInterval": 1
+              }
+            ]
+          }
+        },
+        "id": "6930b3b1-be12-46e5-bc52-ae2715e23af4",
+        "name": "Every 1 Minute",
+        "type": "n8n-nodes-base.scheduleTrigger",
+        "typeVersion": 1.4,
+        "position": [
+          0,
+          544
+        ]
+      },
+      {
+        "parameters": {
+          "assignments": {
+            "assignments": [
+              {
+                "id": "fcfg-jf-url",
+                "name": "jellyfinUrl",
+                "type": "string",
+                "value": "https://watch.cheeseless.party"
+              },
+              {
+                "id": "fcfg-quiet",
+                "name": "batchQuietWindowSeconds",
+                "type": "number",
+                "value": 180
+              },
+              {
+                "id": "fcfg-max-wait",
+                "name": "batchMaxWaitSeconds",
+                "type": "number",
+                "value": 900
+              },
+              {
+                "id": "fcfg-stale",
+                "name": "staleFlushRecoveryMinutes",
+                "type": "number",
+                "value": 10
+              }
+            ]
+          },
+          "options": {
+            "dotNotation": false
+          }
+        },
+        "id": "e8ed4c60-5bc6-4a65-b14f-fdb7bd58cc6c",
+        "name": "Flush Configuration",
+        "type": "n8n-nodes-base.set",
+        "typeVersion": 3.5,
+        "position": [
+          240,
+          544
+        ]
+      },
+      {
+        "parameters": {
+          "operation": "get",
+          "dataTableId": {
+            "__rl": true,
+            "cachedResultName": "HomeTheater - Pending Media Announcements",
+            "mode": "id",
+            "value": "Gg06AEyEgMq5zT5B"
+          },
+          "returnAll": true
+        },
+        "id": "d6b9e3ce-317f-4cb1-aca5-737d9ff895f0",
+        "name": "Fetch Pending Announcements",
+        "type": "n8n-nodes-base.dataTable",
+        "typeVersion": 1.1,
+        "position": [
+          480,
+          544
+        ]
+      },
+      {
+        "parameters": {
+          "jsCode": "/**\n * @param {any} n\n * @returns {number}\n */\nfunction seasonSortKey(n) {\n  const num = Number(n);\n  if (!Number.isFinite(num) || num < 0) return 2000000;\n  if (num === 0) return 1000000;\n  return Math.floor(num);\n}\n\n/**\n * @param {any} n\n * @returns {number}\n */\nfunction episodeSortKey(n) {\n  const num = Number(n);\n  if (!Number.isFinite(num) || num < 0) return 1000000;\n  return Math.floor(num);\n}\n\nfunction main() {\n  const cfg = $('Flush Configuration').first()?.json ?? {};\n  const rawRows = $input.all().map((item) => item.json);\n  const now = Date.now();\n\n  const quietWindowSec = Math.max(\n    30,\n    Math.min(3600, Number(cfg.batchQuietWindowSeconds ?? 180) || 180)\n  );\n  const maxWaitSec = Math.max(\n    quietWindowSec,\n    Math.min(86400, Number(cfg.batchMaxWaitSeconds ?? 900) || 900)\n  );\n  const staleRecoveryMin = Math.max(\n    2,\n    Math.min(1440, Number(cfg.staleFlushRecoveryMinutes ?? 10) || 10)\n  );\n\n  const quietWindowMs = quietWindowSec * 1000;\n  const maxBatchWaitMs = maxWaitSec * 1000;\n  const staleRecoveryMs = staleRecoveryMin * 60 * 1000;\n\n  /** @type {Map<string, Map<string, Record<string, any>>>} */\n  const groups = new Map();\n\n  for (const row of rawRows) {\n    if (!row || typeof row !== 'object') continue;\n    const itemId = String(row.item_id || '').trim();\n    const groupKey = String(row.group_key || '').trim();\n    if (!itemId || !groupKey) continue;\n\n    const status = String(row.status || 'pending').trim().toLowerCase();\n    const flushedAtMs = Number(row.flushed_at_ms || 0);\n    const isPending = status === 'pending';\n    const isStaleFlushing =\n      status === 'flushing' &&\n      Number.isFinite(flushedAtMs) &&\n      flushedAtMs > 0 &&\n      now - flushedAtMs >= staleRecoveryMs;\n\n    if (!isPending && !isStaleFlushing) continue;\n\n    let itemMap = groups.get(groupKey);\n    if (!itemMap) {\n      itemMap = new Map();\n      groups.set(groupKey, itemMap);\n    }\n\n    const existing = itemMap.get(itemId);\n    const queuedAtMs = Number(row.queued_at_ms || 0);\n    const existingQueuedAtMs = existing ? Number(existing.queued_at_ms || 0) : -1;\n    if (!existing || queuedAtMs >= existingQueuedAtMs) {\n      itemMap.set(itemId, row);\n    }\n  }\n\n  /** @type {Array<{ json: Record<string, any> }>} */\n  const ready = [];\n\n  for (const [groupKey, itemMap] of groups.entries()) {\n    const rows = Array.from(itemMap.values());\n    if (rows.length === 0) continue;\n\n    let oldestQueuedMs = Infinity;\n    let newestQueuedMs = 0;\n    for (const r of rows) {\n      const q = Number(r.queued_at_ms || 0);\n      if (Number.isFinite(q) && q > 0) {\n        if (q < oldestQueuedMs) oldestQueuedMs = q;\n        if (q > newestQueuedMs) newestQueuedMs = q;\n      }\n    }\n    if (!Number.isFinite(oldestQueuedMs)) oldestQueuedMs = now;\n    if (newestQueuedMs <= 0) newestQueuedMs = oldestQueuedMs;\n\n    const quietElapsed = now - newestQueuedMs >= quietWindowMs;\n    const maxWaitElapsed = now - oldestQueuedMs >= maxBatchWaitMs;\n    if (!quietElapsed && !maxWaitElapsed) continue;\n\n    rows.sort((a, b) => {\n      const sDiff = seasonSortKey(a.season_number) - seasonSortKey(b.season_number);\n      if (sDiff !== 0) return sDiff;\n      const eDiff = episodeSortKey(a.episode_number) - episodeSortKey(b.episode_number);\n      if (eDiff !== 0) return eDiff;\n      return String(a.item_name || '').localeCompare(String(b.item_name || ''));\n    });\n\n    const first = rows[0];\n    const rand = Math.random().toString(16).slice(2, 10);\n    const batchId = 'batch_' + now.toString(36) + '_' + rand;\n\n    ready.push({\n      json: {\n        batchId,\n        flushedAtMs: now,\n        groupKey,\n        category: String(first.category || ''),\n        channelId: String(first.channel_id || ''),\n        roleId: String(first.role_id || ''),\n        serverName: String(first.server_name || 'Thirio'),\n        libraryName: String(first.library_name || ''),\n        seriesId: String(first.series_id || ''),\n        seriesName: String(first.series_name || ''),\n        firstItemId: String(first.item_id || ''),\n        episodeCount: rows.length,\n        itemIds: rows.map((r) => String(r.item_id || '')),\n        rows,\n      },\n    });\n  }\n\n  return ready;\n}\n\n// @ts-ignore Top-level return in n8n execution scope\nreturn main();"
+        },
+        "id": "42550d70-e09e-4b98-8e81-47e1bfe6423a",
+        "name": "Select Ready Batches",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          720,
+          544
+        ]
+      },
+      {
+        "parameters": {
+          "jsCode": "function main() {\n  const batches = $input.all();\n  /** @type {Array<{ json: { itemId: string, batchId: string, flushedAtMs: number } }>} */\n  const out = [];\n\n  for (const item of batches) {\n    const batch = item.json || {};\n    const batchId = String(batch.batchId || '');\n    const flushedAtMs = Number(batch.flushedAtMs || Date.now());\n    const itemIds = Array.isArray(batch.itemIds) ? batch.itemIds : [];\n    for (const rawId of itemIds) {\n      const itemId = String(rawId || '').trim();\n      if (!itemId || !batchId) continue;\n      out.push({\n        json: {\n          itemId,\n          batchId,\n          flushedAtMs,\n        },\n      });\n    }\n  }\n\n  return out;\n}\n\n// @ts-ignore Top-level return in n8n execution scope\nreturn main();"
+        },
+        "id": "05c3f712-4bed-46ba-9d1c-837ea8cb8215",
+        "name": "Expand Rows to Claim",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          960,
+          544
+        ]
+      },
+      {
+        "parameters": {
+          "operation": "update",
+          "dataTableId": {
+            "__rl": true,
+            "cachedResultName": "HomeTheater - Pending Media Announcements",
+            "mode": "id",
+            "value": "Gg06AEyEgMq5zT5B"
+          },
+          "matchType": "allConditions",
+          "filters": {
+            "conditions": [
+              {
+                "keyName": "item_id",
+                "keyValue": "={{ $json.itemId }}"
+              }
+            ]
+          },
+          "columns": {
+            "mappingMode": "defineBelow",
+            "schema": [
+              {
+                "canBeUsedToMatch": false,
+                "defaultMatch": false,
+                "display": true,
+                "displayName": "status",
+                "id": "status",
+                "required": false,
+                "type": "string"
+              },
+              {
+                "canBeUsedToMatch": false,
+                "defaultMatch": false,
+                "display": true,
+                "displayName": "batch_id",
+                "id": "batch_id",
+                "required": false,
+                "type": "string"
+              },
+              {
+                "canBeUsedToMatch": false,
+                "defaultMatch": false,
+                "display": true,
+                "displayName": "flushed_at_ms",
+                "id": "flushed_at_ms",
+                "required": false,
+                "type": "number"
+              }
+            ],
+            "value": {
+              "batch_id": "={{ $json.batchId }}",
+              "flushed_at_ms": "={{ $json.flushedAtMs }}",
+              "status": "flushing"
+            }
+          },
+          "options": {}
+        },
+        "id": "b48105af-5938-4b59-83fd-b1b11e1cbe3b",
+        "name": "Mark Rows Flushing",
+        "type": "n8n-nodes-base.dataTable",
+        "typeVersion": 1.1,
+        "position": [
+          1200,
+          544
+        ]
+      },
+      {
+        "parameters": {
+          "jsCode": "function main() {\n  return $('Select Ready Batches').all();\n}\n\n// @ts-ignore Top-level return in n8n execution scope\nreturn main();"
+        },
+        "id": "df2574e3-ecaa-4f63-b6d7-1eda1d4e13db",
+        "name": "Restore Ready Batches",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          1440,
+          544
+        ]
+      },
+      {
+        "parameters": {
+          "url": "={{ $(\"Flush Configuration\").first().json.jellyfinUrl.replace(/\\/+$/, \"\") }}/Items?ids={{ $json.seriesId || $json.firstItemId }}&fields=Overview,Genres",
+          "authentication": "genericCredentialType",
+          "genericAuthType": "httpHeaderAuth",
+          "options": {
+            "response": {
+              "response": {
+                "fullResponse": true,
+                "neverError": true,
+                "responseFormat": "json"
+              }
+            },
+            "timeout": 15000
+          }
+        },
+        "id": "194c6d9b-7a48-4d7c-b731-ab6b4ac67509",
+        "name": "Fetch Series Metadata",
+        "type": "n8n-nodes-base.httpRequest",
+        "typeVersion": 4.5,
+        "position": [
+          1680,
+          544
+        ],
+        "retryOnFail": true,
+        "maxTries": 2,
+        "waitBetweenTries": 1500,
+        "credentials": {
+          "httpHeaderAuth": {
+            "id": "slUlO8HrzUC6lWYV",
+            "name": "[Personal] Thirio Jellyfin Header Auth"
+          }
+        },
+        "onError": "continueRegularOutput"
+      },
+      {
+        "parameters": {
+          "jsCode": "/**\n * @param {any} text\n * @param {number} maxLen\n * @returns {string}\n */\nfunction truncate(text, maxLen) {\n  const s = String(text || '').replace(/\\s+/g, ' ').trim();\n  if (!s) return '';\n  return s.length > maxLen ? s.slice(0, maxLen - 3).trimEnd() + '...' : s;\n}\n\n/**\n * @param {any} raw\n * @returns {number}\n */\nfunction toIndexNum(raw) {\n  if (raw === undefined || raw === null || raw === '') return -1;\n  const num = Number(raw);\n  if (!Number.isFinite(num) || num < 0) return -1;\n  return Math.floor(num);\n}\n\n/**\n * @param {number} n\n * @returns {string}\n */\nfunction padEp(n) {\n  return String(Math.floor(n)).padStart(2, '0');\n}\n\n/**\n * @param {number} s\n * @returns {number}\n */\nfunction seasonSortKey(s) {\n  if (s < 0) return 2000000;\n  if (s === 0) return 1000000;\n  return Math.floor(s);\n}\n\n/**\n * @param {number} s\n * @returns {string}\n */\nfunction seasonLabel(s) {\n  return s === 0 ? 'Specials' : 'Season ' + s;\n}\n\n/**\n * @param {number[]} nums\n * @returns {Array<{ start: number, end: number }>}\n */\nfunction collapseRanges(nums) {\n  const unique = Array.from(new Set(nums.filter((n) => Number.isFinite(n) && n >= 0))).sort(\n    (a, b) => a - b\n  );\n  /** @type {Array<{ start: number, end: number }>} */\n  const ranges = [];\n  for (const n of unique) {\n    const last = ranges[ranges.length - 1];\n    if (last && n === last.end + 1) {\n      last.end = n;\n    } else {\n      ranges.push({ start: n, end: n });\n    }\n  }\n  return ranges;\n}\n\n/**\n * @param {Array<{ start: number, end: number }>} ranges\n * @returns {string}\n */\nfunction formatRangeText(ranges) {\n  return ranges\n    .map((r) => (r.start === r.end ? 'E' + padEp(r.start) : 'E' + padEp(r.start) + ' - E' + padEp(r.end)))\n    .join(', ');\n}\n\n/**\n * @param {string} category\n * @returns {string}\n */\nfunction pluralNounFor(category) {\n  if (category === 'anime') return 'anime episodes';\n  if (category === 'podcasts') return 'podcast episodes';\n  return 'episodes';\n}\n\n/**\n * @param {string} category\n * @returns {number}\n */\nfunction colorFor(category) {\n  if (category === 'anime') return 15485081;\n  if (category === 'podcasts') return 9133302;\n  return 3900150;\n}\n\n/**\n * @param {string} raw\n * @returns {Record<string, any>}\n */\nfunction safeParseJson(raw) {\n  if (!raw || typeof raw !== 'string') return {};\n  try {\n    const parsed = JSON.parse(raw);\n    return parsed && typeof parsed === 'object' ? parsed : {};\n  } catch {\n    return {};\n  }\n}\n\nfunction main() {\n  const cfg = $('Flush Configuration').first()?.json ?? {};\n  const jellyfinUrl = String(cfg.jellyfinUrl || '').trim().replace(/\\/+$/, '');\n  const batches = $('Restore Ready Batches').all();\n  const seriesResps = $input.all();\n\n  /** @type {Array<{ json: Record<string, any> }>} */\n  const out = [];\n\n  for (let i = 0; i < batches.length; i++) {\n    const batch = batches[i]?.json ?? {};\n    const batchId = String(batch.batchId || '');\n    const channelId = String(batch.channelId || '');\n    const roleId = String(batch.roleId || '');\n    const category = String(batch.category || 'tv_shows');\n    const serverName = String(batch.serverName || 'Thirio');\n    const libraryName = String(batch.libraryName || '');\n    const seriesId = String(batch.seriesId || '');\n    const seriesName = String(batch.seriesName || '').trim();\n    const firstItemId = String(batch.firstItemId || '');\n    /** @type {Array<Record<string, any>>} */\n    const rows = Array.isArray(batch.rows) ? batch.rows : [];\n    if (!batchId || !channelId || !roleId || rows.length === 0) continue;\n\n    /** @type {Array<Record<string, any>>} */\n    const metas = rows.map((r) => safeParseJson(String(r.item_json || '')));\n\n    if (rows.length === 1 && metas[0]?.discordPayload) {\n      out.push({\n        json: {\n          batchId,\n          channelId,\n          category,\n          episodeCount: 1,\n          discordPayload: metas[0].discordPayload,\n        },\n      });\n      continue;\n    }\n\n    const sResp = seriesResps[i]?.json ?? {};\n    const sStatus = Number(sResp.statusCode || 0);\n    const sBody = sResp.body !== undefined ? sResp.body : sResp;\n    /** @type {Array<Record<string, any>>} */\n    const sItems = Array.isArray(sBody?.Items)\n      ? sBody.Items\n      : Array.isArray(sBody)\n        ? sBody\n        : [];\n    /** @type {Record<string, any> | null} */\n    const seriesItem = sStatus === 200 && sItems.length > 0 ? sItems[0] : null;\n\n    const count = rows.length;\n    const pluralNoun = pluralNounFor(category);\n    const color = colorFor(category);\n    const firstMeta = metas[0] || {};\n    const seriesYear = String(seriesItem?.ProductionYear || firstMeta.year || '').trim();\n\n    /** @type {Map<number, { seasonId: string, epNums: number[], rowCount: number }>} */\n    const seasonBuckets = new Map();\n    /** @type {Array<Record<string, any>>} */\n    const unnumberedRows = [];\n\n    for (const r of rows) {\n      const sNum = toIndexNum(r.season_number);\n      const eNum = toIndexNum(r.episode_number);\n      if (sNum < 0) {\n        unnumberedRows.push(r);\n        continue;\n      }\n      let bucket = seasonBuckets.get(sNum);\n      if (!bucket) {\n        bucket = {\n          seasonId: String(r.season_id || '').trim(),\n          epNums: [],\n          rowCount: 0,\n        };\n        seasonBuckets.set(sNum, bucket);\n      }\n      if (!bucket.seasonId && r.season_id) {\n        bucket.seasonId = String(r.season_id).trim();\n      }\n      if (eNum >= 0) bucket.epNums.push(eNum);\n      bucket.rowCount += 1;\n    }\n\n    const distinctSeasons = Array.from(seasonBuckets.keys()).sort(\n      (a, b) => seasonSortKey(a) - seasonSortKey(b)\n    );\n\n    let content = '<@&' + roleId + '> **' + count + ' new ' + pluralNoun + '** added to **' + serverName + '**!';\n    let title = (seriesName || 'New Episodes') + (seriesYear ? ' (' + seriesYear + ')' : '');\n    let urlId = seriesId || firstItemId;\n    let episodesFieldValue = '';\n\n    if (distinctSeasons.length === 1 && unnumberedRows.length === 0) {\n      const sNum = distinctSeasons[0];\n      const bucket = seasonBuckets.get(sNum);\n      const sLabel = seasonLabel(sNum);\n      title = seriesName ? seriesName + ' - ' + sLabel : sLabel;\n      urlId = bucket?.seasonId || seriesId || firstItemId;\n\n      const ranges = collapseRanges(bucket ? bucket.epNums : []);\n      if (ranges.length === 0) {\n        episodesFieldValue = sLabel + ': ' + count + ' episodes';\n      } else if (sNum > 0 && ranges.length === 1) {\n        const r = ranges[0];\n        const sPad = padEp(sNum);\n        const span =\n          r.start === r.end\n            ? 'S' + sPad + 'E' + padEp(r.start)\n            : 'S' + sPad + 'E' + padEp(r.start) + ' - S' + sPad + 'E' + padEp(r.end);\n        episodesFieldValue = span + ' (' + count + ' episodes)';\n      } else if (sNum > 0) {\n        episodesFieldValue = 'S' + padEp(sNum) + ': ' + formatRangeText(ranges) + ' (' + count + ' episodes)';\n      } else {\n        episodesFieldValue = 'Specials: ' + formatRangeText(ranges) + ' (' + count + ' episodes)';\n      }\n    } else if (distinctSeasons.length > 0) {\n      if (distinctSeasons.length > 1) {\n        content =\n          '<@&' +\n          roleId +\n          '> **' +\n          count +\n          ' new ' +\n          pluralNoun +\n          '** across **' +\n          distinctSeasons.length +\n          ' seasons** added to **' +\n          serverName +\n          '**!';\n      }\n\n      /** @type {string[]} */\n      const lines = [];\n      const maxLines = 10;\n      const shownSeasons = distinctSeasons.slice(0, maxLines);\n      for (const sNum of shownSeasons) {\n        const bucket = seasonBuckets.get(sNum);\n        if (!bucket) continue;\n        const ranges = collapseRanges(bucket.epNums);\n        const rangeText = ranges.length > 0 ? formatRangeText(ranges) : bucket.rowCount + ' ep';\n        lines.push(seasonLabel(sNum) + ': ' + rangeText + ' (' + bucket.rowCount + ')');\n      }\n\n      if (distinctSeasons.length > maxLines) {\n        const remainingSeasons = distinctSeasons.slice(maxLines);\n        let remainingEps = 0;\n        for (const sNum of remainingSeasons) {\n          remainingEps += seasonBuckets.get(sNum)?.rowCount || 0;\n        }\n        lines.push(\n          '... and ' +\n            remainingSeasons.length +\n            ' more season' +\n            (remainingSeasons.length === 1 ? '' : 's') +\n            ' (' +\n            remainingEps +\n            ' episodes)'\n        );\n      }\n\n      if (unnumberedRows.length > 0) {\n        lines.push(\n          'Other: ' +\n            unnumberedRows.length +\n            ' episode' +\n            (unnumberedRows.length === 1 ? '' : 's')\n        );\n      }\n\n      episodesFieldValue = truncate(lines.join('\\n'), 1020);\n      // Preserve newlines instead of collapsing whitespace with truncate()\n      const joined = lines.join('\\n');\n      episodesFieldValue = joined.length > 1020 ? joined.slice(0, 1017).trimEnd() + '...' : joined;\n    } else {\n      const maxTitles = 5;\n      const bullets = rows\n        .slice(0, maxTitles)\n        .map((r) => '- ' + truncate(r.item_name || 'Untitled', 140));\n      if (rows.length > maxTitles) {\n        bullets.push('... and ' + (rows.length - maxTitles) + ' more');\n      }\n      const joined = bullets.join('\\n');\n      episodesFieldValue = joined.length > 1020 ? joined.slice(0, 1017).trimEnd() + '...' : joined;\n    }\n\n    /** @type {Set<string>} */\n    const qualitySet = new Set();\n    for (const m of metas) {\n      const q = String(m?.quality || '').trim();\n      if (q) qualitySet.add(q);\n    }\n    const commonQuality = qualitySet.size === 1 ? Array.from(qualitySet)[0] : '';\n\n    /** @type {string[]} */\n    let genreList = [];\n    if (Array.isArray(seriesItem?.Genres) && seriesItem.Genres.length > 0) {\n      genreList = seriesItem.Genres.map((/** @type {any} */ g) => String(g || '').trim()).filter(Boolean);\n    } else if (Array.isArray(firstMeta.genres) && firstMeta.genres.length > 0) {\n      genreList = firstMeta.genres.map((/** @type {any} */ g) => String(g || '').trim()).filter(Boolean);\n    }\n    const genresText = genreList.slice(0, 4).join(', ');\n\n    /** @type {Array<{ name: string, value: string, inline: boolean }>} */\n    const fields = [{ name: 'Episodes', value: episodesFieldValue, inline: false }];\n    if (commonQuality) fields.push({ name: 'Quality', value: truncate(commonQuality, 120), inline: true });\n    if (genresText) fields.push({ name: 'Genres', value: genresText, inline: true });\n    if (libraryName) fields.push({ name: 'Library', value: libraryName, inline: true });\n\n    let latestTsMs = 0;\n    for (const m of metas) {\n      if (!m?.timestamp) continue;\n      const d = new Date(String(m.timestamp));\n      if (!isNaN(d.getTime()) && d.getTime() > latestTsMs) {\n        latestTsMs = d.getTime();\n      }\n    }\n    const timestamp = latestTsMs > 0 ? new Date(latestTsMs).toISOString() : new Date().toISOString();\n\n    const overview = truncate(seriesItem?.Overview || '', 350);\n\n    /** @type {Record<string, any>} */\n    const embed = {\n      title: truncate(title, 250),\n      color,\n      fields,\n      footer: {\n        text: serverName + (libraryName ? ' | ' + libraryName : ''),\n      },\n      timestamp,\n    };\n    if (jellyfinUrl && urlId) {\n      embed.url = jellyfinUrl + '/web/#/details?id=' + encodeURIComponent(urlId);\n    }\n    if (overview) {\n      embed.description = overview;\n    }\n\n    const thumbId = seriesId || String(firstMeta.seriesThumbId || '').trim();\n    const hasSeriesPrimary = Boolean(\n      seriesItem?.ImageTags?.Primary || firstMeta.hasSeriesPrimary\n    );\n    const hasSeriesBackdrop =\n      Array.isArray(seriesItem?.BackdropImageTags) &&\n      seriesItem.BackdropImageTags.length > 0;\n\n    if (jellyfinUrl && thumbId && hasSeriesPrimary) {\n      embed.thumbnail = {\n        url: jellyfinUrl + '/Items/' + encodeURIComponent(thumbId) + '/Images/Primary?maxWidth=300',\n      };\n    }\n    if (jellyfinUrl && seriesId && hasSeriesBackdrop) {\n      embed.image = {\n        url: jellyfinUrl + '/Items/' + encodeURIComponent(seriesId) + '/Images/Backdrop/0?maxWidth=800',\n      };\n    }\n\n    const discordPayload = {\n      content,\n      embeds: [embed],\n      allowed_mentions: {\n        roles: [roleId],\n      },\n    };\n\n    out.push({\n      json: {\n        batchId,\n        channelId,\n        category,\n        episodeCount: count,\n        discordPayload,\n      },\n    });\n  }\n\n  return out;\n}\n\n// @ts-ignore Top-level return in n8n execution scope\nreturn main();"
+        },
+        "id": "7281aee5-0db6-4861-8b29-74bdfdf8b5ab",
+        "name": "Build Batch Announcements",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          1920,
+          544
+        ]
+      },
+      {
+        "parameters": {
+          "method": "POST",
+          "url": "=https://discord.com/api/v10/channels/{{ $json.channelId }}/messages",
+          "authentication": "predefinedCredentialType",
+          "nodeCredentialType": "discordBotApi",
+          "sendBody": true,
+          "specifyBody": "json",
+          "jsonBody": "={{ JSON.stringify($json.discordPayload) }}",
+          "options": {
+            "response": {
+              "response": {
+                "fullResponse": true,
+                "neverError": true,
+                "responseFormat": "json"
+              }
+            },
+            "timeout": 15000
+          }
+        },
+        "id": "598c08bb-9399-42b9-9026-d80888fe9c81",
+        "name": "Send Batch Discord Announcement",
+        "type": "n8n-nodes-base.httpRequest",
+        "typeVersion": 4.5,
+        "position": [
+          2160,
+          544
+        ],
+        "retryOnFail": true,
+        "maxTries": 2,
+        "waitBetweenTries": 2000,
+        "credentials": {
+          "discordBotApi": {
+            "id": "iM3mTaBTE7ulCF38",
+            "name": "[Personal] HomeTheater"
+          }
+        },
+        "onError": "continueRegularOutput"
+      },
+      {
+        "parameters": {
+          "jsCode": "function main() {\n  const batches = $('Build Batch Announcements').all();\n  const dcResps = $input.all();\n  /** @type {Array<{ json: { batchId: string, statusCode: number } }>} */\n  const sent = [];\n\n  for (let i = 0; i < batches.length; i++) {\n    const batchId = String(batches[i]?.json?.batchId || '').trim();\n    const statusCode = Number(dcResps[i]?.json?.statusCode || 0);\n    if (batchId && statusCode >= 200 && statusCode < 300) {\n      sent.push({\n        json: {\n          batchId,\n          statusCode,\n        },\n      });\n    }\n  }\n\n  return sent;\n}\n\n// @ts-ignore Top-level return in n8n execution scope\nreturn main();"
+        },
+        "id": "8c57fff5-c7f7-4413-860b-a5a57c0f6040",
+        "name": "Filter Sent Batches",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          2400,
+          544
+        ]
+      },
+      {
+        "parameters": {
+          "operation": "deleteRows",
+          "dataTableId": {
+            "__rl": true,
+            "cachedResultName": "HomeTheater - Pending Media Announcements",
+            "mode": "id",
+            "value": "Gg06AEyEgMq5zT5B"
+          },
+          "matchType": "allConditions",
+          "filters": {
+            "conditions": [
+              {
+                "keyName": "batch_id",
+                "keyValue": "={{ $json.batchId }}"
+              }
+            ]
+          },
+          "options": {}
+        },
+        "id": "9bb5dbc8-e69c-4f47-af08-72f1a145ea70",
+        "name": "Delete Flushed Batch Rows",
+        "type": "n8n-nodes-base.dataTable",
+        "typeVersion": 1.1,
+        "position": [
+          2640,
+          544
         ]
       }
     ],
@@ -1137,17 +2459,6 @@
           [
             {
               "node": "Should Announce?",
-              "type": "main",
-              "index": 0
-            }
-          ]
-        ]
-      },
-      "Should Announce?": {
-        "main": [
-          [
-            {
-              "node": "Send Discord Announcement",
               "type": "main",
               "index": 0
             }
@@ -1237,11 +2548,161 @@
             }
           ]
         ]
+      },
+      "Should Announce?": {
+        "main": [
+          [
+            {
+              "node": "Should Batch Item?",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Should Batch Item?": {
+        "main": [
+          [
+            {
+              "node": "Queue Episode Announcement",
+              "type": "main",
+              "index": 0
+            }
+          ],
+          [
+            {
+              "node": "Send Discord Announcement",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Every 1 Minute": {
+        "main": [
+          [
+            {
+              "node": "Flush Configuration",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Flush Configuration": {
+        "main": [
+          [
+            {
+              "node": "Fetch Pending Announcements",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Fetch Pending Announcements": {
+        "main": [
+          [
+            {
+              "node": "Select Ready Batches",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Select Ready Batches": {
+        "main": [
+          [
+            {
+              "node": "Expand Rows to Claim",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Expand Rows to Claim": {
+        "main": [
+          [
+            {
+              "node": "Mark Rows Flushing",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Mark Rows Flushing": {
+        "main": [
+          [
+            {
+              "node": "Restore Ready Batches",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Restore Ready Batches": {
+        "main": [
+          [
+            {
+              "node": "Fetch Series Metadata",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Fetch Series Metadata": {
+        "main": [
+          [
+            {
+              "node": "Build Batch Announcements",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Build Batch Announcements": {
+        "main": [
+          [
+            {
+              "node": "Send Batch Discord Announcement",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Send Batch Discord Announcement": {
+        "main": [
+          [
+            {
+              "node": "Filter Sent Batches",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Filter Sent Batches": {
+        "main": [
+          [
+            {
+              "node": "Delete Flushed Batch Rows",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
       }
     },
     "nodeGroups": [
       {
-        "id": "b4853188-747a-486a-bf23-8686506fe489",
+        "id": "d969eaa6-e25f-48d5-84e1-1ecb08f771c3",
         "name": "Parse & Verify Webhook",
         "nodeIds": [
           "2babd23f-359f-4b18-916c-9abbc71fca94",
@@ -1251,7 +2712,7 @@
         "description": "Loads channel/role and polling config, parses text/plain JSON payload, validates ItemAdded/ServerId/ItemType, and gates Jellyfin lookup."
       },
       {
-        "id": "f0100d6e-6cc4-4afc-b9c8-9a607e2eb1e1",
+        "id": "2a3541ba-b740-4f31-a709-7f35760b1af0",
         "name": "Wait for Metadata",
         "nodeIds": [
           "554e33f2-fe71-4ec3-a090-3ebf49a187cd",
@@ -1263,31 +2724,51 @@
         "description": "Bounded poll loop waiting for Jellyfin metadata/artwork before locking the final response."
       },
       {
-        "id": "8d4a4c17-b718-4311-9014-041663ea4b33",
-        "name": "Classify & Announce",
+        "id": "cbf1d810-daba-410a-908c-cc62ac238407",
+        "name": "Classify & Route",
         "nodeIds": [
           "ce4fb43f-95a2-438c-aec8-f2641c910cd4",
           "c3a61365-ef48-4c9e-b81b-6b14fd28bd36",
           "f8c1c447-2da9-413f-8169-5b0ae4960d1e",
+          "ada93205-a747-4823-afca-1c3c7af04621",
+          "13447605-b436-4635-b6a2-4648ffd53b8f",
           "a0143a55-b3e1-4ffd-8e59-b03d69f95792"
         ],
-        "description": "Queries Jellyfin ancestors, classifies into 6 categories, builds rich embed linking to Jellyfin Web, and posts to Discord."
+        "description": "Queries Jellyfin ancestors, classifies into 6 categories, queues episodes/podcasts into Data Table, and sends movies/books/music immediately."
+      },
+      {
+        "id": "7039d14a-f06d-4f4d-8a3a-987c6cf3b42f",
+        "name": "Batch Flush (Schedule)",
+        "nodeIds": [
+          "e8ed4c60-5bc6-4a65-b14f-fdb7bd58cc6c",
+          "d6b9e3ce-317f-4cb1-aca5-737d9ff895f0",
+          "42550d70-e09e-4b98-8e81-47e1bfe6423a",
+          "05c3f712-4bed-46ba-9d1c-837ea8cb8215",
+          "b48105af-5938-4b59-83fd-b1b11e1cbe3b",
+          "df2574e3-ecaa-4f63-b6d7-1eda1d4e13db",
+          "194c6d9b-7a48-4d7c-b731-ab6b4ac67509",
+          "7281aee5-0db6-4861-8b29-74bdfdf8b5ab",
+          "598c08bb-9399-42b9-9026-d80888fe9c81",
+          "8c57fff5-c7f7-4413-860b-a5a57c0f6040",
+          "9bb5dbc8-e69c-4f47-af08-72f1a145ea70"
+        ],
+        "description": "Linear 1-minute scheduled flusher that claims, groups, posts, and deletes debounced episode/podcast batches by batch_id."
       }
     ],
     "authors": "Chris Tayao",
-    "name": "Version 79870eae",
+    "name": "Version 0883d0de",
     "description": "",
-    "autosaved": true,
-    "createdAt": "2026-12-29T20:15:08.595Z",
-    "updatedAt": "2026-12-29T20:59:31.660Z",
+    "autosaved": false,
+    "createdAt": "2027-01-01T18:07:55.899Z",
+    "updatedAt": "2027-01-01T18:07:57.710Z",
     "workflowPublishHistory": [
       {
-        "id": 690,
+        "id": 696,
         "workflowId": "z5TK88tG5M2vhqSB",
-        "versionId": "79870eae-add5-4b42-bfe1-b5eeffe6fc72",
+        "versionId": "0883d0de-a67a-4320-bc24-218f2e4d4dc9",
         "event": "activated",
         "userId": "31577cf9-c53d-4d9d-a3be-a40f8759e408",
-        "createdAt": "2026-12-29T20:59:31.437Z"
+        "createdAt": "2027-01-01T18:07:57.631Z"
       }
     ]
   },

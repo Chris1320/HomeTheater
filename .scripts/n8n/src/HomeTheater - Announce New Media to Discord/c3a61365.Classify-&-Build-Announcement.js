@@ -10,6 +10,8 @@ function skipAnnounce(skipReason, pollAttempts = 0, metadataStatus = '') {
     {
       json: {
         shouldAnnounce: false,
+        shouldQueue: false,
+        queueRow: null,
         skipReason,
         category: '',
         channelId: '',
@@ -72,13 +74,24 @@ function formatRuntime(payload, detailItem) {
 }
 
 /**
+ * @param {any} raw
+ * @returns {number}
+ */
+function toIndexNum(raw) {
+  if (raw === undefined || raw === null || raw === '') return -1;
+  const num = Number(raw);
+  if (!Number.isFinite(num) || num < 0) return -1;
+  return Math.floor(num);
+}
+
+/**
  * @param {any} n
  * @returns {string}
  */
 function pad2(n) {
-  const num = Number(n);
-  if (!Number.isFinite(num) || num < 0) return '';
-  return String(Math.floor(num)).padStart(2, '0');
+  const num = toIndexNum(n);
+  if (num < 0) return '';
+  return String(num).padStart(2, '0');
 }
 
 function main() {
@@ -117,6 +130,7 @@ function main() {
     ancestors.find((a) => a && a.Type === 'Folder' && a.Name && a.Name !== 'Media Folders') ||
     null;
   const seriesAncestor = ancestors.find((a) => a && a.Type === 'Series') || null;
+  const seasonAncestor = ancestors.find((a) => a && a.Type === 'Season') || null;
   const albumAncestor = ancestors.find((a) => a && a.Type === 'MusicAlbum') || null;
 
   const libraryName = String(collectionFolder?.Name || '').trim();
@@ -212,15 +226,16 @@ function main() {
     detailItem?.Album || albumAncestor?.Name || payload.Album || ''
   ).trim();
 
+  const seasonNum = toIndexNum(detailItem?.ParentIndexNumber ?? payload.SeasonNumber);
+  const episodeNum = toIndexNum(detailItem?.IndexNumber ?? payload.EpisodeNumber);
+
   let title = itemName + yearSuffix;
   if (category === 'podcasts') {
     const showName = seriesName || albumName || artist;
     title = showName ? showName + ' - ' + itemName : itemName;
   } else if (itemType === 'Episode') {
-    const seasonPad = pad2(
-      detailItem?.ParentIndexNumber ?? payload.SeasonNumber
-    );
-    const epPad = pad2(detailItem?.IndexNumber ?? payload.EpisodeNumber);
+    const seasonPad = pad2(seasonNum);
+    const epPad = pad2(episodeNum);
     const code = seasonPad && epPad ? 'S' + seasonPad + 'E' + epPad : '';
     const parts = [seriesName, code, itemName].filter(Boolean);
     title = parts.join(' - ') || itemName;
@@ -320,10 +335,66 @@ function main() {
     },
   };
 
+  const seasonId = String(detailItem?.SeasonId || seasonAncestor?.Id || '').trim();
+  const groupSeriesId =
+    category === 'podcasts'
+      ? String(
+          detailItem?.SeriesId ||
+            seriesAncestor?.Id ||
+            detailItem?.AlbumId ||
+            albumAncestor?.Id ||
+            ''
+        ).trim()
+      : String(detailItem?.SeriesId || seriesAncestor?.Id || '').trim();
+  const groupSeriesName =
+    seriesName || (category === 'podcasts' ? albumName || artist : '');
+  const shouldQueue = itemType === 'Episode' || category === 'podcasts';
+
+  let groupKey = category + ':item:' + itemId.toLowerCase();
+  if (groupSeriesId) {
+    groupKey = category + ':' + groupSeriesId.toLowerCase();
+  } else if (groupSeriesName) {
+    groupKey = category + ':name:' + groupSeriesName.toLowerCase();
+  }
+
+  const queueRow = shouldQueue
+    ? {
+        item_id: itemId,
+        group_key: groupKey,
+        category,
+        item_type: itemType,
+        channel_id: channelId,
+        role_id: roleId,
+        server_name: serverName,
+        library_name: libraryName,
+        series_id: groupSeriesId,
+        series_name: groupSeriesName,
+        season_id: seasonId,
+        season_number: seasonNum,
+        episode_number: episodeNum,
+        item_name: itemName,
+        queued_at_ms: Date.now(),
+        status: 'pending',
+        batch_id: '',
+        flushed_at_ms: 0,
+        item_json: JSON.stringify({
+          discordPayload,
+          quality,
+          genres: genreList,
+          year: year ? String(year) : '',
+          timestamp,
+          seriesThumbId,
+          hasSeriesPrimary,
+        }),
+      }
+    : null;
+
   return [
     {
       json: {
         shouldAnnounce: true,
+        shouldQueue,
+        queueRow,
         skipReason: '',
         category,
         channelId,
